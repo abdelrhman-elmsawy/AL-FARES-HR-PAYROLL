@@ -115,7 +115,7 @@ function Dashboard() {
   );
 }
 
-function SectionPlaceholder({ section }: { section: Section }) {
+function SectionPlaceholder({ section }: { section: { id: Section; label: string; icon: typeof LayoutDashboard; group: string } }) {
   const descriptions: Record<Section, string> = {
     overview: "", employees: "إدارة الملفات الوظيفية وأنظمة الأجور وجداول العمل.",
     attendance: "تسجيل الحضور والانصراف من العامل أو المسؤول ومراجعة التعديلات.",
@@ -128,8 +128,8 @@ function SectionPlaceholder({ section }: { section: Section }) {
   return (
     <section className="panel section-placeholder">
       <div className="placeholder-symbol"><section.icon size={26} /></div>
-      <h2>{sectionTitles[section]}</h2>
-      <p>{descriptions[section]}</p>
+      <h2>{sectionTitles[section.id]}</h2>
+      <p>{descriptions[section.id]}</p>
       <div className="planned-label"><span /> قسم قيد التنفيذ — لا توجد بيانات تشغيلية</div>
       <EmptyState title="لا توجد بيانات لعرضها" detail="سيظهر المحتوى هنا بعد تنفيذ وربط هذه الوحدة بقاعدة البيانات." />
     </section>
