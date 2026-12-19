@@ -88,7 +88,7 @@ function buildWeek(
   return Array.from({ length: 7 }, (_, dayOfWeek) => {
     const companyDay = companyByDay.get(dayOfWeek);
     const override = overridesByDay.get(dayOfWeek);
-    const shiftId = override?.workShiftId ?? companyDay?.workShiftId ?? "";
+    const shiftId = override ? (override.workShiftId ?? "") : (companyDay?.workShiftId ?? "");
     const shift = shifts.find(item => item.id === shiftId);
     const isRestDay = override ? override.isRestDay : !(companyDay?.isWorkDay ?? false);
     const startTime = timeInput(override?.startTime ?? companyDay?.startTime ?? shift?.startTime, "08:00");
@@ -138,10 +138,10 @@ export default function EmployeeSchedulesPage({
   const workingDays = days.filter(day => !day.isRestDay).length;
   const restDays = days.filter(day => day.isRestDay).length;
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (preserveNotice = false) => {
     setLoading(true);
     setError("");
-    setNotice("");
+    if (!preserveNotice) setNotice("");
 
     try {
       const [employeeData, shiftData, companySchedule] = await Promise.all([
@@ -233,8 +233,8 @@ export default function EmployeeSchedulesPage({
         })
       });
 
+      await load(true);
       setNotice("تم حفظ جدول العامل الفردي بنجاح.");
-      await load();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "تعذر حفظ جدول العامل.");
     } finally {
