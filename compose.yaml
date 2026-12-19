@@ -7,16 +7,43 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:-alfare_hr}
       POSTGRES_USER: ${POSTGRES_USER:-alfare_app}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in your local .env file}
-      TZ: Africa/Cairo
+      TZ: UTC
     ports:
       - "127.0.0.1:5432:5432"
     volumes:
       - al_fares_postgres_data:/var/lib/postgresql/data
+      - ./backend/database/001_initial_schema.sql:/docker-entrypoint-initdb.d/001_initial_schema.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-alfare_app} -d ${POSTGRES_DB:-alfare_hr}"]
       interval: 10s
       timeout: 5s
       retries: 5
+
+  api:
+    build:
+      context: .
+      dockerfile: backend/AlFares.Api/Dockerfile
+    container_name: al-fares-api
+    restart: unless-stopped
+    environment:
+      ASPNETCORE_URLS: http://+:8080
+      ConnectionStrings__DefaultConnection: Host=postgres;Port=5432;Database=${POSTGRES_DB:-alfare_hr};Username=${POSTGRES_USER:-alfare_app};Password=${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in your local .env file}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8080:8080"
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: al-fares-frontend
+    restart: unless-stopped
+    depends_on:
+      - api
+    ports:
+      - "127.0.0.1:3000:80"
 
 volumes:
   al_fares_postgres_data:
