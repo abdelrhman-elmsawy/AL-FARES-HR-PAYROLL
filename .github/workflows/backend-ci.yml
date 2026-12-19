@@ -199,3 +199,22 @@ jobs:
             exit 1
           fi
           jq -e '.checkOutUtc != null and .checkInSource == "sharedDevicePin" and .checkOutSource == "sharedDevicePin"' /tmp/al-fares-check-out.json
+
+          work_date="$(jq -r '.workDate' /tmp/al-fares-check-out.json)"
+          curl --silent --show-error --fail \
+            -H "Authorization: Bearer $token" \
+            "http://127.0.0.1:5087/api/attendance/daily?workDate=$work_date" \
+            > /tmp/al-fares-daily-attendance.json
+          jq -e '.sessions | length == 1 and .[0].checkOutUtc != null' /tmp/al-fares-daily-attendance.json
+
+          duplicate_checkout_status="$(curl --silent --output /tmp/al-fares-duplicate-checkout.json --write-out '%{http_code}' -X POST \
+            -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
+            -d "$shared_request" \
+            http://127.0.0.1:5087/api/attendance/shared/check-out)"
+          test "$duplicate_checkout_status" = "409"
+
+          db_container_id="$(docker ps --filter "ancestor=postgres:16-alpine" --format "{{.ID}}" | head -n 1)"
+          checkin_events="$(docker exec "$db_container_id" psql -U alfare_app -d alfare_hr -tAc "SELECT count(*) FROM attendance_events WHERE \"AttendanceSessionId\" = '$session_id' AND \"EventType\" = 1")"
+          checkout_events="$(docker exec "$db_container_id" psql -U alfare_app -d alfare_hr -tAc "SELECT count(*) FROM attendance_events WHERE \"AttendanceSessionId\" = '$session_id' AND \"EventType\" = 2")"
+          test "$checkin_events" -eq 1
+          test "$checkout_events" -eq 1
