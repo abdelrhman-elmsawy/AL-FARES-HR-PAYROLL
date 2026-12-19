@@ -26,15 +26,23 @@ public static class FinancialEndpoints
             if (!TryCompany(principal, out var companyId))
                 return Results.Unauthorized();
 
+            var companyTimeZoneId = await db.Companies.AsNoTracking()
+                .Where(item => item.Id == companyId)
+                .Select(item => item.TimeZoneId)
+                .FirstOrDefaultAsync(cancellationToken);
+            if (companyTimeZoneId is null)
+                return Results.Forbid();
+            var companyTimeZone = GetTimeZone(companyTimeZoneId);
+
             var query = db.FinancialTransactions.AsNoTracking()
                 .Where(item => item.Employee.CompanyId == companyId);
 
             if (employeeId.HasValue)
                 query = query.Where(item => item.EmployeeId == employeeId.Value);
             if (from.HasValue)
-                query = query.Where(item => item.TransactionDateUtc >= LocalDateToUtc(from.Value, TimeZoneInfo.Utc));
+                query = query.Where(item => item.TransactionDateUtc >= LocalDateToUtc(from.Value, companyTimeZone));
             if (to.HasValue)
-                query = query.Where(item => item.TransactionDateUtc < LocalDateToUtc(to.Value.AddDays(1), TimeZoneInfo.Utc));
+                query = query.Where(item => item.TransactionDateUtc < LocalDateToUtc(to.Value.AddDays(1), companyTimeZone));
             if (!string.IsNullOrWhiteSpace(status))
             {
                 if (!Enum.TryParse<TransactionStatus>(status, true, out var parsedStatus))
@@ -78,15 +86,24 @@ public static class FinancialEndpoints
             if (!TryCompany(principal, out var companyId))
                 return Results.Unauthorized();
 
+            var companyTimeZoneId = await db.Companies.AsNoTracking()
+                .Where(item => item.Id == companyId)
+                .Select(item => item.TimeZoneId)
+                .FirstOrDefaultAsync(cancellationToken);
+            if (companyTimeZoneId is null)
+                return Results.Forbid();
+            var companyTimeZone = GetTimeZone(companyTimeZoneId);
+
             var query = db.FinancialTransactions.AsNoTracking()
-                .Where(item => item.Employee.CompanyId == companyId && item.Status == TransactionStatus.Approved);
+                .Where(item => item.Employee.CompanyId == companyId
+                    && (item.Status == TransactionStatus.Approved || item.Status == TransactionStatus.Reversed));
 
             if (employeeId.HasValue)
                 query = query.Where(item => item.EmployeeId == employeeId.Value);
             if (from.HasValue)
-                query = query.Where(item => item.TransactionDateUtc >= LocalDateToUtc(from.Value, TimeZoneInfo.Utc));
+                query = query.Where(item => item.TransactionDateUtc >= LocalDateToUtc(from.Value, companyTimeZone));
             if (to.HasValue)
-                query = query.Where(item => item.TransactionDateUtc < LocalDateToUtc(to.Value.AddDays(1), TimeZoneInfo.Utc));
+                query = query.Where(item => item.TransactionDateUtc < LocalDateToUtc(to.Value.AddDays(1), companyTimeZone));
 
             var additions = await query
                 .Where(item => item.Direction == TransactionDirection.AddsToEmployeeBalance)
@@ -94,11 +111,16 @@ public static class FinancialEndpoints
             var deductions = await query
                 .Where(item => item.Direction == TransactionDirection.ReducesEmployeeBalance)
                 .SumAsync(item => (decimal?)item.Amount, cancellationToken) ?? 0m;
-            var pendingCount = await db.FinancialTransactions.AsNoTracking()
+            var pendingQuery = db.FinancialTransactions.AsNoTracking()
                 .Where(item => item.Employee.CompanyId == companyId
-                    && (!employeeId.HasValue || item.EmployeeId == employeeId.Value)
-                    && item.Status == TransactionStatus.Pending)
-                .CountAsync(cancellationToken);
+                    && item.Status == TransactionStatus.Pending);
+            if (employeeId.HasValue)
+                pendingQuery = pendingQuery.Where(item => item.EmployeeId == employeeId.Value);
+            if (from.HasValue)
+                pendingQuery = pendingQuery.Where(item => item.TransactionDateUtc >= LocalDateToUtc(from.Value, companyTimeZone));
+            if (to.HasValue)
+                pendingQuery = pendingQuery.Where(item => item.TransactionDateUtc < LocalDateToUtc(to.Value.AddDays(1), companyTimeZone));
+            var pendingCount = await pendingQuery.CountAsync(cancellationToken);
 
             return Results.Ok(new FinancialSummary(
                 decimal.Round(additions, 2, MidpointRounding.AwayFromZero),
