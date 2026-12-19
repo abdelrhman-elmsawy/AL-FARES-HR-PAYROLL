@@ -3,6 +3,7 @@ using System.Text.Json;
 using AlFares.Api.Data;
 using AlFares.Api.Domain;
 using AlFares.Api.Services;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 
@@ -35,12 +36,123 @@ public static class EmployeeEndpoints
                     employee.FullName,
                     employee.PhoneNumber,
                     employee.HireDate,
-                    employee.Status))
+                    employee.Status,
+                    db.Users.Any(user => user.EmployeeId == employee.Id && user.CompanyId == companyId)))
                 .ToListAsync(cancellationToken);
 
             return Results.Ok(employees);
         })
+
         .WithName("ListEmployees");
+
+        group.MapPost("/{employeeId:guid}/account", async (
+            Guid employeeId,
+            CreateEmployeeAccountRequest request,
+            ClaimsPrincipal principal,
+            AlFaresDbContext db,
+            UserManager<AppUser> userManager,
+            CancellationToken cancellationToken) =>
+        {
+            if (!TryGetCompanyId(principal, out var companyId)
+                || !Guid.TryParse(principal.FindFirstValue("sub"), out var actorUserId))
+                return Results.Unauthorized();
+
+            var username = request.Username?.Trim();
+            if (string.IsNullOrWhiteSpace(username) || username.Length < 3 || username.Length > 256)
+                return Results.ValidationProblem(new Dictionary<string, string[]>
+                {
+                    ["username"] = ["اسم المستخدم يجب أن يكون بين 3 و256 حرفًا."]
+                });
+
+            if (string.IsNullOrWhiteSpace(request.Password))
+                return Results.ValidationProblem(new Dictionary<string, string[]>
+                {
+                    ["password"] = ["كلمة المرور مطلوبة."]
+                });
+
+            var employee = await db.Employees.AsNoTracking()
+                .Where(item => item.Id == employeeId && item.CompanyId == companyId)
+                .Select(item => new { item.Id, item.EmployeeCode, item.FullName, item.Status })
+                .FirstOrDefaultAsync(cancellationToken);
+
+            if (employee is null)
+                return Results.NotFound();
+
+            if (employee.Status != EmploymentStatus.Active)
+                return Results.Conflict(new { message = "لا يمكن إنشاء حساب دخول لعامل غير نشط." });
+
+            if (await userManager.Users.AnyAsync(user => user.EmployeeId == employeeId, cancellationToken))
+                return Results.Conflict(new { message = "يوجد حساب دخول مرتبط بهذا العامل بالفعل." });
+
+            if (await userManager.FindByNameAsync(username) is not null)
+                return Results.Conflict(new { message = "اسم المستخدم مستخدم بالفعل؛ اختر اسمًا آخر." });
+
+            var user = new AppUser
+            {
+                Id = Guid.NewGuid(),
+                UserName = username,
+                CompanyId = companyId,
+                EmployeeId = employeeId,
+                IsActive = true
+            };
+
+            IdentityResult createResult;
+            try
+            {
+                createResult = await userManager.CreateAsync(user, request.Password);
+            }
+            catch (DbUpdateException exception) when (
+                exception.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
+            {
+                return Results.Conflict(new { message = "اسم المستخدم أو ربط حساب العامل مستخدم بالفعل." });
+            }
+
+            if (!createResult.Succeeded)
+            {
+                if (createResult.Errors.Any(error => error.Code == "DuplicateUserName"))
+                    return Results.Conflict(new { message = "اسم المستخدم مستخدم بالفعل؛ اختر اسمًا آخر." });
+
+                return Results.ValidationProblem(new Dictionary<string, string[]>
+                {
+                    ["account"] = createResult.Errors.Select(error => error.Description).ToArray()
+                });
+            }
+
+            var roleResult = await userManager.AddToRoleAsync(user, AppRoles.Employee);
+            if (!roleResult.Succeeded)
+            {
+                await userManager.DeleteAsync(user);
+                return Results.Problem(
+                    title: "تعذر إعداد صلاحية حساب الموظف.",
+                    detail: string.Join(" ", roleResult.Errors.Select(error => error.Description)),
+                    statusCode: StatusCodes.Status500InternalServerError);
+            }
+
+            db.AuditLogs.Add(new AuditLog
+            {
+                Id = Guid.NewGuid(),
+                ActorUserId = actorUserId,
+                EntityName = "AppUser",
+                EntityId = user.Id.ToString(),
+                Action = "EmployeeAccountCreated",
+                Reason = "Employee self-service account created.",
+                AfterJson = JsonSerializer.Serialize(new
+                {
+                    user.UserName,
+                    user.EmployeeId,
+                    employee.EmployeeCode,
+                    employee.FullName,
+                    role = AppRoles.Employee
+                })
+            });
+            await db.SaveChangesAsync(cancellationToken);
+
+            return Results.Created(
+                $"/api/employees/{employeeId}/account",
+                new EmployeeAccountCreated(user.Id, user.UserName!, employeeId));
+        })
+        .RequireAuthorization(policy => policy.RequireRole(AppRoles.Manager))
+        .WithName("CreateEmployeeAccount");
 
         group.MapGet("/{employeeId:guid}", async (
             Guid employeeId,
@@ -271,7 +383,12 @@ public sealed record EmployeeListItem(
     string FullName,
     string? PhoneNumber,
     DateOnly HireDate,
-    EmploymentStatus Status);
+    EmploymentStatus Status,
+    bool HasLoginAccount);
+
+public sealed record CreateEmployeeAccountRequest(string? Username, string? Password);
+
+public sealed record EmployeeAccountCreated(Guid Id, string Username, Guid EmployeeId);
 
 public sealed record EmployeeDetails(
     Guid Id,

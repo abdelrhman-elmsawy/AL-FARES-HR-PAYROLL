@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import {
   Activity, ArrowDownLeft, ArrowUpRight, BadgeDollarSign, Bell, CalendarDays,
-  CheckCircle2, CircleHelp, Clock3, Coffee, FileBarChart,
+  CheckCircle2, CircleHelp, Clock3, Coffee, FileBarChart, FileText,
   LayoutDashboard, LogOut, Menu, Search, Settings, ShieldCheck, UserRound,
   Users, Wallet, X
 } from "lucide-react";
@@ -13,10 +13,11 @@ import LeaveManagementPage from "./LeaveManagementPage";
 import OvertimePage from "./OvertimePage";
 import FinancePage from "./FinancePage";
 import PayrollPage from "./PayrollPage";
+import EmployeePayslipsPage from "./EmployeePayslipsPage";
 import LoginPage from "./LoginPage";
 import { LoginResponse } from "./api";
 
-type Section = "overview" | "employees" | "employeeSchedules" | "leaves" | "overtime" | "attendance" | "breaks" | "payroll" | "finance" | "reports" | "settings";
+type Section = "overview" | "employees" | "employeeSchedules" | "leaves" | "overtime" | "attendance" | "breaks" | "payroll" | "myPayslips" | "finance" | "reports" | "settings";
 
 const navigation: { id: Section; label: string; icon: typeof LayoutDashboard; group: string }[] = [
   { id: "overview", label: "لوحة التحكم", icon: LayoutDashboard, group: "الرئيسية" },
@@ -27,6 +28,7 @@ const navigation: { id: Section; label: string; icon: typeof LayoutDashboard; gr
   { id: "attendance", label: "الحضور والانصراف", icon: Clock3, group: "إدارة الموارد البشرية" },
   { id: "breaks", label: "الغداء والاستئذان", icon: Coffee, group: "إدارة الموارد البشرية" },
   { id: "payroll", label: "المرتبات", icon: Wallet, group: "الحسابات" },
+  { id: "myPayslips", label: "قسائم راتبي", icon: FileText, group: "حساباتي" },
   { id: "finance", label: "السُلف والمسحوبات", icon: BadgeDollarSign, group: "الحسابات" },
   { id: "reports", label: "التقارير", icon: FileBarChart, group: "الإدارة" },
   { id: "settings", label: "الإعدادات", icon: Settings, group: "الإدارة" }
@@ -34,7 +36,7 @@ const navigation: { id: Section; label: string; icon: typeof LayoutDashboard; gr
 
 const sectionTitles: Record<Section, string> = {
   overview: "لوحة التحكم", employees: "إدارة العاملين", employeeSchedules: "جداول العاملين", leaves: "إدارة الإجازات", overtime: "العمل الإضافي", attendance: "الحضور والانصراف",
-  breaks: "الغداء والاستئذان", payroll: "المرتبات", finance: "السُلف والمسحوبات",
+  breaks: "الغداء والاستئذان", payroll: "المرتبات", myPayslips: "قسائم راتبي", finance: "السُلف والمسحوبات",
   reports: "التقارير", settings: "إعدادات النظام"
 };
 
@@ -150,7 +152,12 @@ export default function App() {
   const canViewStaffOperations = session?.user.roles.some(role => ["Manager", "Accountant", "Supervisor"].includes(role)) ?? false;
   const canViewFinance = session?.user.roles.some(role => ["Manager", "Accountant"].includes(role)) ?? false;
   const canViewPayroll = session?.user.roles.some(role => ["Manager", "Accountant"].includes(role)) ?? false;
+  const canViewMyPayslips = session?.user.roles.includes("Employee") ?? false;
+  const canAccessInternalApp = canViewStaffOperations || canViewFinance;
   const visibleNavigation = navigation.filter(item => {
+    if (!canAccessInternalApp && item.id !== "overview" && item.id !== "myPayslips") return false;
+    if (item.id === "myPayslips") return canViewMyPayslips;
+    if (item.id === "employees") return canViewStaffOperations;
     if (item.id === "finance") return canViewFinance;
     if (item.id === "payroll") return canViewPayroll;
     return !["employeeSchedules", "leaves", "overtime"].includes(item.id) || canViewStaffOperations;
@@ -158,10 +165,10 @@ export default function App() {
   const current = visibleNavigation.find((item) => item.id === active) ?? navigation[0];
   const grouped = useMemo(() => {
     const filtered = visibleNavigation.filter((item) => item.label.includes(query.trim()));
-    return ["الرئيسية", "إدارة الموارد البشرية", "الحسابات", "الإدارة"].map((group) => ({
+    return ["الرئيسية", "إدارة الموارد البشرية", "الحسابات", "حساباتي", "الإدارة"].map((group) => ({
       group, items: filtered.filter((item) => item.group === group)
     })).filter((group) => group.items.length);
-  }, [query, canViewStaffOperations, canViewFinance, canViewPayroll]);
+  }, [query, canViewStaffOperations, canViewFinance, canViewPayroll, canViewMyPayslips]);
 
   if (!session) {
     return <LoginPage onLogin={(value) => { setSession(value); setActive("overview"); }} />;
@@ -222,6 +229,7 @@ export default function App() {
           {active === "employeeSchedules" && <EmployeeSchedulesPage token={session.accessToken} canManage={canManageEmployees} />}
           {active === "leaves" && <LeaveManagementPage token={session.accessToken} canCreate={canManageEmployees || session.user.roles.includes("Supervisor")} canReview={canManageEmployees} />}
           {active === "overtime" && <OvertimePage token={session.accessToken} canCreate={canManageEmployees || session.user.roles.includes("Supervisor")} canReview={canManageEmployees} />}
+          {active === "myPayslips" && <EmployeePayslipsPage token={session.accessToken} />}
           {active === "payroll" && <PayrollPage
             token={session.accessToken}
             canCreatePeriod={canManageEmployees}
@@ -238,7 +246,7 @@ export default function App() {
             token={session.accessToken}
             canManage={session.user.roles.includes("Manager")}
           />}
-          {!["overview", "employees", "employeeSchedules", "leaves", "overtime", "payroll", "finance", "attendance", "settings"].includes(active) && <SectionPlaceholder section={current.id} />}
+          {!["overview", "employees", "employeeSchedules", "leaves", "overtime", "payroll", "myPayslips", "finance", "attendance", "settings"].includes(active) && <SectionPlaceholder section={current.id} />}
           <footer className="footer"><span>© {new Date().getFullYear()} شركة الفارس</span><span>نظام إدارة العاملين والمرتبات <b>•</b> الإصدار التأسيسي</span></footer>
         </div>
       </main>

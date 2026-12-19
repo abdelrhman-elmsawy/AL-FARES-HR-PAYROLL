@@ -1,5 +1,5 @@
 import { FormEvent, useCallback, useEffect, useState } from "react";
-import { CalendarDays, Plus, RefreshCw, Search, UserRound, Users, X } from "lucide-react";
+import { CalendarDays, KeyRound, Plus, RefreshCw, Search, UserRound, Users, X } from "lucide-react";
 import { apiRequest, ApiError, Employee } from "./api";
 
 type EmployeesPageProps = {
@@ -67,6 +67,8 @@ export default function EmployeesPage({ token, canManage }: EmployeesPageProps) 
   const [loadError, setLoadError] = useState("");
   const [search, setSearch] = useState("");
   const [showCreate, setShowCreate] = useState(false);
+  const [accountEmployee, setAccountEmployee] = useState<Employee | null>(null);
+  const [notice, setNotice] = useState("");
 
   const loadEmployees = useCallback(async () => {
     setLoading(true);
@@ -108,6 +110,8 @@ export default function EmployeesPage({ token, canManage }: EmployeesPageProps) 
         </div>
       </div>
 
+      {notice && <div className="inline-success" role="status">{notice}</div>}
+
       <section className="panel employees-panel">
         <div className="employees-toolbar">
           <div className="employees-count">
@@ -134,7 +138,7 @@ export default function EmployeesPage({ token, canManage }: EmployeesPageProps) 
         ) : (
           <div className="table-wrap">
             <table className="employees-table">
-              <thead><tr><th>العامل</th><th>الكود الوظيفي</th><th>رقم الهاتف</th><th>تاريخ التعيين</th><th>الحالة</th></tr></thead>
+              <thead><tr><th>العامل</th><th>الكود الوظيفي</th><th>رقم الهاتف</th><th>تاريخ التعيين</th><th>الحالة</th>{canManage && <th>حساب الدخول</th>}</tr></thead>
               <tbody>
                 {filtered.map((employee) => (
                   <tr key={employee.id}>
@@ -143,6 +147,16 @@ export default function EmployeesPage({ token, canManage }: EmployeesPageProps) 
                     <td>{employee.phoneNumber || "—"}</td>
                     <td><span className="date-cell"><CalendarDays size={14} />{employee.hireDate}</span></td>
                     <td><span className={`employee-status ${employee.status}`}>{statusLabel(employee.status)}</span></td>
+                    {canManage && <td>
+                      {employee.hasLoginAccount
+                        ? <span className="employee-account-status">حساب مفعل</span>
+                        : employee.status === "active"
+                          ? <button type="button" className="employee-account-button"
+                              onClick={() => { setNotice(""); setAccountEmployee(employee); }}>
+                              <KeyRound size={14} /> إنشاء حساب دخول
+                            </button>
+                          : <span className="muted-action">غير متاح</span>}
+                    </td>}
                   </tr>
                 ))}
               </tbody>
@@ -155,6 +169,17 @@ export default function EmployeesPage({ token, canManage }: EmployeesPageProps) 
         token={token}
         onClose={() => setShowCreate(false)}
         onCreated={async () => { setShowCreate(false); await loadEmployees(); }}
+      />}
+      {accountEmployee && <CreateEmployeeAccountModal
+        token={token}
+        employee={accountEmployee}
+        onClose={() => setAccountEmployee(null)}
+        onCreated={async () => {
+          const employeeName = accountEmployee.fullName;
+          setAccountEmployee(null);
+          setNotice("تم إنشاء حساب الدخول للعامل " + employeeName + ". سلّمه بيانات الدخول عبر وسيلة آمنة.");
+          await loadEmployees();
+        }}
       />}
     </>
   );
@@ -291,6 +316,77 @@ function CreateEmployeeModal({ token, onClose, onCreated }: {
           <div className="modal-actions">
             <button type="button" className="secondary-button" onClick={onClose} disabled={saving}>إلغاء</button>
             <button type="submit" className="primary-button" disabled={saving}>{saving ? "جارٍ الحفظ..." : "حفظ ملف العامل"}</button>
+          </div>
+        </form>
+      </section>
+    </div>
+  );
+}
+
+
+function CreateEmployeeAccountModal({ token, employee, onClose, onCreated }: {
+  token: string;
+  employee: Employee;
+  onClose: () => void;
+  onCreated: () => Promise<void>;
+}) {
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setSaving(true);
+    setError("");
+    try {
+      await apiRequest<{ id: string; username: string }>(
+        "/api/employees/" + employee.id + "/account",
+        token,
+        { method: "POST", body: JSON.stringify({ username: username.trim(), password }) }
+      );
+      await onCreated();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "تعذر إنشاء حساب دخول العامل.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="modal-backdrop" role="presentation"
+      onMouseDown={event => { if (event.target === event.currentTarget && !saving) onClose(); }}>
+      <section className="employee-modal employee-account-modal" role="dialog" aria-modal="true" aria-labelledby="employee-account-title">
+        <div className="modal-heading">
+          <div><span className="eyebrow">بوابة العامل الشخصية</span><h2 id="employee-account-title">إنشاء حساب دخول</h2></div>
+          <button type="button" className="icon-button" onClick={onClose} disabled={saving} aria-label="إغلاق"><X size={18} /></button>
+        </div>
+        <form className="employee-form" onSubmit={submit}>
+          <div className="employee-account-summary">
+            <strong>{employee.fullName}</strong>
+            <span>كود العامل: {employee.employeeCode}</span>
+          </div>
+          <div className="form-field">
+            <label htmlFor="employee-account-username">اسم المستخدم *</label>
+            <input id="employee-account-username" value={username}
+              onChange={event => setUsername(event.target.value)} minLength={3} maxLength={256}
+              autoComplete="off" required />
+            <small>استخدم حروفًا إنجليزية أو أرقامًا، ويمكن استخدام النقطة والشرطة.</small>
+          </div>
+          <div className="form-field">
+            <label htmlFor="employee-account-password">كلمة المرور المبدئية *</label>
+            <input id="employee-account-password" type="password" value={password}
+              onChange={event => setPassword(event.target.value)} minLength={12}
+              autoComplete="new-password" required />
+            <small>12 حرفًا على الأقل، مع حرف كبير وصغير ورقم ورمز خاص.</small>
+          </div>
+          <p className="employee-account-security">الحساب مرتبط بهذا الملف الوظيفي ولا يمكنه الاطلاع إلا على قسائم راتبه. سلّم بيانات الدخول للعامل بشكل آمن، ويمكنه تغيير كلمة المرور بعد تسجيل الدخول.</p>
+          {error && <div className="inline-error" role="alert">{error}</div>}
+          <div className="modal-actions">
+            <button type="button" className="secondary-button" onClick={onClose} disabled={saving}>إلغاء</button>
+            <button type="submit" className="primary-button" disabled={saving}>
+              {saving ? "جارٍ إنشاء الحساب..." : "إنشاء حساب العامل"}
+            </button>
           </div>
         </form>
       </section>

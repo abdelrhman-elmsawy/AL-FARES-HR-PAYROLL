@@ -12,6 +12,7 @@ export type Employee = {
   phoneNumber: string | null;
   hireDate: string;
   status: "active" | "suspended" | "terminated";
+  hasLoginAccount: boolean;
 };
 
 export class ApiError extends Error {

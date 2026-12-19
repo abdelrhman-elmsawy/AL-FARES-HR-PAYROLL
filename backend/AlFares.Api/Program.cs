@@ -221,6 +221,41 @@ app.MapGet("/api/auth/me", async (
 .WithName("CurrentUser")
 .WithTags("Authentication");
 
+app.MapPost("/api/auth/change-password", async (
+    ChangePasswordRequest request,
+    ClaimsPrincipal principal,
+    UserManager<AppUser> userManager) =>
+{
+    if (!Guid.TryParse(principal.FindFirstValue(JwtRegisteredClaimNames.Sub), out var userId))
+        return Results.Unauthorized();
+
+    var user = await userManager.FindByIdAsync(userId.ToString());
+    if (user is null || !user.IsActive)
+        return Results.Unauthorized();
+
+    if (string.IsNullOrWhiteSpace(request.CurrentPassword)
+        || string.IsNullOrWhiteSpace(request.NewPassword))
+        return Results.ValidationProblem(new Dictionary<string, string[]>
+        {
+            ["password"] = ["كلمة المرور الحالية والجديدة مطلوبتان."]
+        });
+
+    var result = await userManager.ChangePasswordAsync(
+        user, request.CurrentPassword, request.NewPassword);
+    if (!result.Succeeded)
+    {
+        return Results.ValidationProblem(new Dictionary<string, string[]>
+        {
+            ["password"] = result.Errors.Select(error => error.Description).ToArray()
+        });
+    }
+
+    return Results.NoContent();
+})
+.RequireAuthorization()
+.WithName("ChangePassword")
+.WithTags("Authentication");
+
 app.MapEmployeeEndpoints();
 app.MapAttendanceEndpoints();
 app.MapWorkScheduleEndpoints();
@@ -304,5 +339,6 @@ static async Task BootstrapIdentityAsync(IServiceProvider services, IConfigurati
 }
 
 public sealed record LoginRequest(string? Username, string? Password);
+public sealed record ChangePasswordRequest(string? CurrentPassword, string? NewPassword);
 
 public partial class Program { }

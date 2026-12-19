@@ -13,6 +13,84 @@ public static class PayrollEndpoints
 {
     public static IEndpointRouteBuilder MapPayrollEndpoints(this IEndpointRouteBuilder endpoints)
     {
+        var employeeGroup = endpoints.MapGroup("/api/payroll/me")
+            .WithTags("Employee Payroll")
+            .RequireAuthorization(policy => policy.RequireRole(AppRoles.Employee));
+
+        employeeGroup.MapGet("/payslips", async (
+            ClaimsPrincipal principal,
+            AlFaresDbContext db,
+            CancellationToken cancellationToken) =>
+        {
+            if (!Guid.TryParse(principal.FindFirstValue("sub"), out var userId))
+                return Results.Unauthorized();
+
+            // Resolve the employee from the live account record, not from client-supplied identifiers.
+            var account = await db.Users.AsNoTracking()
+                .Where(user => user.Id == userId && user.IsActive && user.EmployeeId != null)
+                .Select(user => new { user.CompanyId, EmployeeId = user.EmployeeId!.Value })
+                .FirstOrDefaultAsync(cancellationToken);
+
+            if (account is null)
+                return Results.Forbid();
+
+            var employeeExists = await db.Employees.AsNoTracking().AnyAsync(
+                employee => employee.Id == account.EmployeeId
+                    && employee.CompanyId == account.CompanyId,
+                cancellationToken);
+            if (!employeeExists)
+                return Results.Forbid();
+
+            var visibleStatuses = new[]
+            {
+                PayrollStatus.Approved,
+                PayrollStatus.PartiallyPaid,
+                PayrollStatus.Paid
+            };
+
+            var items = await db.PayrollItems.AsNoTracking()
+                .Where(item => item.EmployeeId == account.EmployeeId
+                    && item.PayrollPeriod.CompanyId == account.CompanyId
+                    && visibleStatuses.Contains(item.PayrollPeriod.Status))
+                .Include(item => item.PayrollPeriod)
+                .Include(item => item.Employee)
+                .Include(item => item.Lines)
+                .Include(item => item.PaymentAllocations)
+                    .ThenInclude(allocation => allocation.EmployeePayment)
+                .OrderByDescending(item => item.PayrollPeriod.StartsOn)
+                .ToListAsync(cancellationToken);
+
+            var payslips = items.Select(item => new EmployeePayslipDetails(
+                item.Id,
+                item.PayrollPeriod.StartsOn,
+                item.PayrollPeriod.EndsOn,
+                item.PayrollPeriod.Status,
+                item.Employee.EmployeeCode,
+                item.Employee.FullName,
+                item.GrossEarnings,
+                item.TotalDeductions,
+                item.NetPayable,
+                item.PaidAmount,
+                item.BalanceDue,
+                item.Lines.OrderBy(line => line.Type).ThenBy(line => line.Description)
+                    .Select(line => new EmployeePayslipLineDetails(
+                        line.Id, line.Type, line.Direction, line.Amount, line.Description))
+                    .ToArray(),
+                item.PaymentAllocations
+                    .OrderBy(allocation => allocation.EmployeePayment.PaidAtUtc)
+                    .Select(allocation => new PayrollPaymentDetails(
+                        allocation.EmployeePayment.Id,
+                        allocation.Amount,
+                        allocation.EmployeePayment.PaidAtUtc,
+                        allocation.EmployeePayment.PaymentMethod,
+                        allocation.EmployeePayment.ReferenceNumber))
+                    .ToArray()))
+                .ToArray();
+
+            return Results.Ok(payslips);
+        })
+        .WithName("GetMyPayrollPayslips");
+
         var group = endpoints.MapGroup("/api/payroll/periods")
             .WithTags("Payroll")
             .RequireAuthorization();
@@ -804,6 +882,18 @@ public sealed record PayrollPaymentRecorded(
     Guid Id, Guid PayrollItemId, decimal Amount, DateTimeOffset PaidAtUtc,
     string PaymentMethod, string? ReferenceNumber,
     decimal TotalPaidAmount, decimal BalanceDue, PayrollStatus PeriodStatus);
+
+public sealed record EmployeePayslipDetails(
+    Guid Id, DateOnly StartsOn, DateOnly EndsOn, PayrollStatus Status,
+    string EmployeeCode, string EmployeeName,
+    decimal GrossEarnings, decimal TotalDeductions, decimal NetPayable,
+    decimal PaidAmount, decimal BalanceDue,
+    IReadOnlyList<EmployeePayslipLineDetails> Lines,
+    IReadOnlyList<PayrollPaymentDetails> Payments);
+
+public sealed record EmployeePayslipLineDetails(
+    Guid Id, PayrollLineType Type, TransactionDirection Direction,
+    decimal Amount, string Description);
 
 public sealed record PayrollCalculationSummary(
     Guid PayrollPeriodId, PayrollStatus Status, int EmployeeCount,

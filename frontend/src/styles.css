@@ -194,3 +194,49 @@
   body.payslip-print-mode .payslip-print-document{width:100%!important;max-width:none!important;min-height:0!important;margin:0!important;padding:0!important;box-shadow:none!important;border:0!important}
   body.payslip-print-mode .payslip-print-document *{break-inside:avoid}
 }
+
+
+/* Employee self-service payslips and linked login accounts */
+.employee-account-button{display:inline-flex;align-items:center;gap:6px;border:1px solid #d8e4eb;background:#f3f7fa;color:#315e74;padding:7px 9px;border-radius:7px;font-size:10px;font-weight:700;white-space:nowrap}
+.employee-account-status{display:inline-flex;border-radius:20px;background:#eaf4ed;color:#397454;padding:5px 9px;font-size:9px;font-weight:700;white-space:nowrap}
+.employee-account-modal{width:min(100%,520px)}
+.employee-account-summary{display:flex;flex-direction:column;gap:4px;background:#fbf7ee;border:1px solid #eee3cc;border-radius:9px;padding:12px 14px}
+.employee-account-summary strong{font-size:13px;color:var(--navy)}
+.employee-account-summary span,.employee-form .form-field>small{font-size:10px;color:#7f8b8d;line-height:1.7}
+.employee-account-security,.employee-change-password-note{margin:0;color:#758489;font-size:10px;line-height:1.9;background:#f5f8f8;border:1px solid #e5eded;border-radius:8px;padding:10px 12px}
+.employee-payslips-intro{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:18px}
+.employee-payslips-intro h2{font-size:23px;color:var(--navy);margin:0 0 5px}
+.employee-payslips-actions{display:flex;align-items:center;gap:8px}
+.employee-payslips-panel{padding:0;overflow:hidden}
+.employee-payslips-table{min-width:900px}
+.employee-payslips-empty{min-height:260px;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:9px;text-align:center}
+.employee-payslips-empty-icon{width:54px;height:54px;display:grid;place-items:center;border-radius:15px;background:#f8f0df;color:#ad862f}
+.employee-payslips-empty strong{color:var(--navy);font-size:14px}
+.employee-payslips-empty p{margin:0;color:#929a9b;font-size:11px}
+.employee-payslip-preview-backdrop{position:fixed;inset:0;z-index:1000;display:flex;flex-direction:column;align-items:center;gap:13px;overflow:auto;padding:22px;background:#102b3bcc}
+.employee-own-payslip-document{max-width:900px}
+.employee-change-password-modal{width:min(100%,520px)}
+.employee-change-password-note{margin:0}
+@media(max-width:760px){
+  .employee-payslips-intro{align-items:flex-start;flex-direction:column}
+  .employee-payslips-actions{width:100%}
+  .employee-payslips-actions button{flex:1}
+  .employee-payslip-preview-backdrop{padding:10px}
+  .employee-payslip-preview-backdrop .payslip-preview-toolbar{align-items:flex-start;flex-direction:column}
+  .employee-payslip-preview-backdrop .payslip-preview-toolbar>div{width:100%}
+  .employee-payslip-preview-backdrop .payslip-preview-toolbar>div button{flex:1}
+}
+@media print{
+  @page{size:A4;margin:12mm}
+  body.employee-payslip-print-mode{background:#fff!important}
+  body.employee-payslip-print-mode .sidebar,
+  body.employee-payslip-print-mode .mobile-scrim,
+  body.employee-payslip-print-mode .topbar,
+  body.employee-payslip-print-mode .page-content>:not(.employee-payslip-preview-backdrop){display:none!important}
+  body.employee-payslip-print-mode .main-area{margin:0!important;min-height:0!important}
+  body.employee-payslip-print-mode .page-content{padding:0!important;margin:0!important}
+  body.employee-payslip-print-mode .employee-payslip-preview-backdrop{position:static!important;display:block!important;overflow:visible!important;padding:0!important;background:#fff!important}
+  body.employee-payslip-print-mode .employee-payslip-preview-backdrop .payslip-preview-toolbar{display:none!important}
+  body.employee-payslip-print-mode .employee-own-payslip-document{width:100%!important;max-width:none!important;min-height:0!important;margin:0!important;padding:0!important;box-shadow:none!important;border:0!important}
+  body.employee-payslip-print-mode .employee-own-payslip-document *{break-inside:avoid}
+}
