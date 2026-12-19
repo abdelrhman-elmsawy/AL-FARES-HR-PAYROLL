@@ -46,6 +46,10 @@ public static class SalaryPolicyValidator
         if (rule.AbsenceDeductionMode == AbsenceDeductionMode.FixedAmount)
             RequirePositive(rule.AbsenceDeductionRate, "Absence deduction rate", errors);
 
+        if (rule.AbsenceDeductionMode == AbsenceDeductionMode.PerScheduledDay
+            && rule.WageType == WageType.Hourly)
+            RequirePositive(rule.DailyHours, "Daily paid hours for hourly absence deduction", errors);
+
         if (rule.OvertimeMode == OvertimeMode.Multiplier && rule.WageType != WageType.Hourly)
         {
             RequirePositive(rule.DailyHours, "Daily paid hours for overtime calculation", errors);
