@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="48" fill="#fffaf1"/>
+  <g fill="none" stroke="#111" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M92 210 254 76l164 134v145H92Z" stroke-width="22"/>
+    <path d="m212 149 42-34 43 34" stroke="#c99a2e" stroke-width="15"/>
+    <path d="M226 160h25v27h-25zm38 0h25v27h-25zM226 198h25v27h-25zm38 0h25v27h-25z" fill="#c99a2e" stroke="none"/>
+    <path d="M102 269c72-91 150-93 227-65 63 23 102-3 132-45" stroke-width="18"/>
+    <path d="M101 300c79-87 155-83 225-57 58 21 103 0 143-43" stroke="#c99a2e" stroke-width="14"/>
+    <path d="M197 316h112l-8 45H205z" fill="#111" stroke-width="8"/>
+    <path d="M186 329c-17-4-20-24-5-29m140 29c17-4 20-24 5-29" stroke="#c99a2e" stroke-width="12"/>
+    <path d="M220 315v-17h65v17" stroke="#c99a2e" stroke-width="7"/>
+    <path d="M350 302v-52m-15 15 15-20 15 20" stroke-width="10"/>
+  </g>
+  <path d="M105 386h302" stroke="#c99a2e" stroke-width="5"/>
+  <text x="256" y="442" text-anchor="middle" font-family="Cairo,Arial,sans-serif" font-size="67" font-weight="800" fill="#111">الفارس</text>
+  <text x="256" y="477" text-anchor="middle" font-family="Cairo,Arial,sans-serif" font-size="23" font-weight="700" fill="#c99a2e">للأدوات المنزلية</text>
+</svg>
