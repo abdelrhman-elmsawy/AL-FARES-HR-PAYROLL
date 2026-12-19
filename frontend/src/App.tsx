@@ -28,13 +28,8 @@ const sectionTitles: Record<Section, string> = {
 function Brand() {
   return (
     <div className="brand">
-      <div className="brand-mark" aria-hidden="true">
-        <svg viewBox="0 0 56 56" role="img">
-          <path d="M8 27 28 9l20 18v20H8Z" fill="none" stroke="currentColor" strokeWidth="3.5" strokeLinejoin="round" />
-          <path d="M18 31h20M21 31v10h14V31" fill="none" stroke="currentColor" strokeWidth="2.8" strokeLinecap="round" />
-          <path d="M22 24h4m4 0h4" stroke="#C99A2E" strokeWidth="4" strokeLinecap="round" />
-          <path d="M16 45c7-3 17-3 24 0" stroke="#C99A2E" strokeWidth="2.5" strokeLinecap="round" />
-        </svg>
+      <div className="brand-mark">
+        <img src="/brand/logo.svg" alt="شعار شركة الفارس" />
       </div>
       <div className="brand-copy">
         <strong>الفارس</strong>
