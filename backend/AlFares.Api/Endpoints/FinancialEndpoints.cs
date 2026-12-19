@@ -380,8 +380,24 @@ public static class FinancialEndpoints
 
     private static DateTimeOffset LocalDateToUtc(DateOnly date, TimeZoneInfo zone)
     {
-        var localNoon = date.ToDateTime(new TimeOnly(12, 0), DateTimeKind.Unspecified);
-        var utc = TimeZoneInfo.ConvertTimeToUtc(localNoon, zone);
+        var localStart = date.ToDateTime(TimeOnly.MinValue, DateTimeKind.Unspecified);
+        var adjustmentMinutes = 0;
+        while (zone.IsInvalidTime(localStart) && adjustmentMinutes < 180)
+        {
+            localStart = localStart.AddMinutes(1);
+            adjustmentMinutes++;
+        }
+
+        if (zone.IsInvalidTime(localStart))
+            throw new InvalidOperationException("The company timezone has no valid local start time for this date.");
+
+        if (zone.IsAmbiguousTime(localStart))
+        {
+            var earliestUtcOffset = zone.GetAmbiguousTimeOffsets(localStart).Max();
+            return new DateTimeOffset(localStart, earliestUtcOffset).ToUniversalTime();
+        }
+
+        var utc = TimeZoneInfo.ConvertTimeToUtc(localStart, zone);
         return new DateTimeOffset(utc, TimeSpan.Zero);
     }
 
