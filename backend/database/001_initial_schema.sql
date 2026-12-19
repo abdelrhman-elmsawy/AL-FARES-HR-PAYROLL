@@ -1,0 +1,197 @@
+-- Al Fares HR & Payroll baseline schema.
+-- Executed automatically by the local PostgreSQL container on first volume creation.
+-- Application code supplies UUID primary keys; all operational timestamps are stored in UTC.
+
+CREATE TABLE IF NOT EXISTS companies (
+    "Id" uuid PRIMARY KEY,
+    "Name" varchar(180) NOT NULL,
+    "CurrencyCode" varchar(3) NOT NULL DEFAULT 'EGP',
+    "TimeZoneId" varchar(80) NOT NULL DEFAULT 'Africa/Cairo',
+    "CreatedAtUtc" timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS employees (
+    "Id" uuid PRIMARY KEY,
+    "CompanyId" uuid NOT NULL REFERENCES companies("Id") ON DELETE RESTRICT,
+    "EmployeeCode" varchar(30) NOT NULL,
+    "FullName" varchar(150) NOT NULL,
+    "PhoneNumber" varchar(30),
+    "HireDate" date NOT NULL,
+    "Status" integer NOT NULL DEFAULT 1,
+    "CreatedAtUtc" timestamptz NOT NULL DEFAULT now(),
+    "UpdatedAtUtc" timestamptz NOT NULL DEFAULT now(),
+    CONSTRAINT "UQ_employees_company_code" UNIQUE ("CompanyId", "EmployeeCode")
+);
+CREATE INDEX IF NOT EXISTS "IX_employees_CompanyId_Status" ON employees ("CompanyId", "Status");
+
+CREATE TABLE IF NOT EXISTS employee_salary_rules (
+    "Id" uuid PRIMARY KEY,
+    "EmployeeId" uuid NOT NULL REFERENCES employees("Id") ON DELETE RESTRICT,
+    "EffectiveFrom" date NOT NULL,
+    "EffectiveTo" date,
+    "WageType" integer NOT NULL,
+    "MonthlySalary" numeric(12,2),
+    "DailyRate" numeric(12,2),
+    "HourlyRate" numeric(12,4),
+    "MonthlyDayDivisor" numeric(6,2),
+    "DailyHours" numeric(5,2),
+    "LateDeductionMode" integer NOT NULL DEFAULT 1,
+    "LateDeductionRate" numeric(12,4),
+    "GraceMinutes" integer NOT NULL DEFAULT 0,
+    "AbsenceDeductionMode" integer NOT NULL DEFAULT 1,
+    "AbsenceDeductionRate" numeric(12,2),
+    "OvertimeMode" integer NOT NULL DEFAULT 1,
+    "OvertimeRate" numeric(12,4),
+    "OvertimeMultiplier" numeric(6,3),
+    "LunchIsPaid" boolean NOT NULL DEFAULT false,
+    "PersonalPermissionIsPaid" boolean NOT NULL DEFAULT false,
+    "RequiresOvertimeApproval" boolean NOT NULL DEFAULT true,
+    "CreatedAtUtc" timestamptz NOT NULL DEFAULT now(),
+    CONSTRAINT "ck_salary_rule_date_range" CHECK ("EffectiveTo" IS NULL OR "EffectiveTo" >= "EffectiveFrom"),
+    CONSTRAINT "ck_salary_rule_grace_minutes" CHECK ("GraceMinutes" >= 0),
+    CONSTRAINT "UQ_salary_rule_employee_effective_from" UNIQUE ("EmployeeId", "EffectiveFrom")
+);
+
+CREATE TABLE IF NOT EXISTS employee_work_schedules (
+    "Id" uuid PRIMARY KEY,
+    "EmployeeId" uuid NOT NULL REFERENCES employees("Id") ON DELETE RESTRICT,
+    "DayOfWeek" integer NOT NULL CHECK ("DayOfWeek" BETWEEN 0 AND 6),
+    "StartTime" time NOT NULL,
+    "EndTime" time NOT NULL,
+    "ExpectedPaidHours" numeric(5,2) NOT NULL CHECK ("ExpectedPaidHours" > 0),
+    "EffectiveFrom" date NOT NULL,
+    "EffectiveTo" date,
+    CONSTRAINT "ck_work_schedule_date_range" CHECK ("EffectiveTo" IS NULL OR "EffectiveTo" >= "EffectiveFrom")
+);
+CREATE INDEX IF NOT EXISTS "IX_employee_work_schedules_employee_day_effective" ON employee_work_schedules ("EmployeeId", "DayOfWeek", "EffectiveFrom");
+
+CREATE TABLE IF NOT EXISTS attendance_sessions (
+    "Id" uuid PRIMARY KEY,
+    "EmployeeId" uuid NOT NULL REFERENCES employees("Id") ON DELETE RESTRICT,
+    "WorkDate" date NOT NULL,
+    "ShiftCode" varchar(40),
+    "Status" integer NOT NULL DEFAULT 7,
+    "CheckInUtc" timestamptz,
+    "CheckOutUtc" timestamptz,
+    "CheckInSource" integer,
+    "CheckOutSource" integer,
+    "CheckInRecordedByUserId" uuid,
+    "CheckOutRecordedByUserId" uuid,
+    "Notes" text,
+    "CreatedAtUtc" timestamptz NOT NULL DEFAULT now(),
+    CONSTRAINT "ck_attendance_check_out_after_check_in" CHECK ("CheckOutUtc" IS NULL OR "CheckInUtc" IS NULL OR "CheckOutUtc" >= "CheckInUtc")
+);
+CREATE INDEX IF NOT EXISTS "IX_attendance_sessions_EmployeeId_WorkDate" ON attendance_sessions ("EmployeeId", "WorkDate");
+
+CREATE TABLE IF NOT EXISTS attendance_events (
+    "Id" uuid PRIMARY KEY,
+    "AttendanceSessionId" uuid NOT NULL REFERENCES attendance_sessions("Id") ON DELETE RESTRICT,
+    "EventType" integer NOT NULL,
+    "OccurredAtUtc" timestamptz NOT NULL,
+    "Source" integer NOT NULL,
+    "RecordedByUserId" uuid,
+    "CorrectionReason" varchar(500)
+);
+CREATE INDEX IF NOT EXISTS "IX_attendance_events_SessionId_OccurredAtUtc" ON attendance_events ("AttendanceSessionId", "OccurredAtUtc");
+
+CREATE TABLE IF NOT EXISTS break_records (
+    "Id" uuid PRIMARY KEY,
+    "AttendanceSessionId" uuid NOT NULL REFERENCES attendance_sessions("Id") ON DELETE RESTRICT,
+    "Type" integer NOT NULL,
+    "Status" integer NOT NULL DEFAULT 1,
+    "StartedAtUtc" timestamptz NOT NULL,
+    "EndedAtUtc" timestamptz,
+    "IsPaid" boolean NOT NULL,
+    "Reason" varchar(500),
+    "RecordedByUserId" uuid,
+    CONSTRAINT "ck_break_record_end_after_start" CHECK ("EndedAtUtc" IS NULL OR "EndedAtUtc" >= "StartedAtUtc")
+);
+CREATE INDEX IF NOT EXISTS "IX_break_records_SessionId_StartedAtUtc" ON break_records ("AttendanceSessionId", "StartedAtUtc");
+
+CREATE TABLE IF NOT EXISTS financial_transactions (
+    "Id" uuid PRIMARY KEY,
+    "EmployeeId" uuid NOT NULL REFERENCES employees("Id") ON DELETE RESTRICT,
+    "Type" integer NOT NULL,
+    "Direction" integer NOT NULL,
+    "Amount" numeric(12,2) NOT NULL CHECK ("Amount" > 0),
+    "Status" integer NOT NULL DEFAULT 1,
+    "TransactionDateUtc" timestamptz NOT NULL,
+    "Description" varchar(1000) NOT NULL DEFAULT '',
+    "IdempotencyKey" varchar(100),
+    "RecordedByUserId" uuid NOT NULL,
+    "ApprovedByUserId" uuid,
+    "CreatedAtUtc" timestamptz NOT NULL DEFAULT now(),
+    "ReversesTransactionId" uuid REFERENCES financial_transactions("Id") ON DELETE RESTRICT
+);
+CREATE INDEX IF NOT EXISTS "IX_financial_transactions_EmployeeId_TransactionDateUtc" ON financial_transactions ("EmployeeId", "TransactionDateUtc");
+CREATE UNIQUE INDEX IF NOT EXISTS "IX_financial_transactions_IdempotencyKey" ON financial_transactions ("IdempotencyKey") WHERE "IdempotencyKey" IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS payroll_periods (
+    "Id" uuid PRIMARY KEY,
+    "CompanyId" uuid NOT NULL REFERENCES companies("Id") ON DELETE RESTRICT,
+    "StartsOn" date NOT NULL,
+    "EndsOn" date NOT NULL,
+    "Status" integer NOT NULL DEFAULT 1,
+    "CreatedByUserId" uuid NOT NULL,
+    "ApprovedByManagerUserId" uuid,
+    "ApprovedAtUtc" timestamptz,
+    "CreatedAtUtc" timestamptz NOT NULL DEFAULT now(),
+    CONSTRAINT "ck_payroll_period_date_range" CHECK ("EndsOn" >= "StartsOn"),
+    CONSTRAINT "UQ_payroll_period_company_dates" UNIQUE ("CompanyId", "StartsOn", "EndsOn")
+);
+
+CREATE TABLE IF NOT EXISTS payroll_items (
+    "Id" uuid PRIMARY KEY,
+    "PayrollPeriodId" uuid NOT NULL REFERENCES payroll_periods("Id") ON DELETE RESTRICT,
+    "EmployeeId" uuid NOT NULL REFERENCES employees("Id") ON DELETE RESTRICT,
+    "GrossEarnings" numeric(12,2) NOT NULL DEFAULT 0,
+    "TotalDeductions" numeric(12,2) NOT NULL DEFAULT 0,
+    "NetPayable" numeric(12,2) NOT NULL DEFAULT 0,
+    "PaidAmount" numeric(12,2) NOT NULL DEFAULT 0,
+    "BalanceDue" numeric(12,2) NOT NULL DEFAULT 0,
+    "PolicySnapshotJson" jsonb NOT NULL DEFAULT '{}'::jsonb,
+    CONSTRAINT "UQ_payroll_items_period_employee" UNIQUE ("PayrollPeriodId", "EmployeeId"),
+    CONSTRAINT "ck_payroll_item_nonnegative_paid_amount" CHECK ("PaidAmount" >= 0)
+);
+
+CREATE TABLE IF NOT EXISTS payroll_line_items (
+    "Id" uuid PRIMARY KEY,
+    "PayrollItemId" uuid NOT NULL REFERENCES payroll_items("Id") ON DELETE RESTRICT,
+    "Type" integer NOT NULL,
+    "Direction" integer NOT NULL,
+    "Amount" numeric(12,2) NOT NULL CHECK ("Amount" >= 0),
+    "Description" varchar(500) NOT NULL DEFAULT '',
+    "SourceReference" varchar(120)
+);
+
+CREATE TABLE IF NOT EXISTS employee_payments (
+    "Id" uuid PRIMARY KEY,
+    "EmployeeId" uuid NOT NULL REFERENCES employees("Id") ON DELETE RESTRICT,
+    "RecordedByUserId" uuid NOT NULL,
+    "Amount" numeric(12,2) NOT NULL CHECK ("Amount" > 0),
+    "PaidAtUtc" timestamptz NOT NULL,
+    "PaymentMethod" varchar(40) NOT NULL DEFAULT 'Cash',
+    "ReferenceNumber" varchar(100)
+);
+CREATE INDEX IF NOT EXISTS "IX_employee_payments_EmployeeId_PaidAtUtc" ON employee_payments ("EmployeeId", "PaidAtUtc");
+
+CREATE TABLE IF NOT EXISTS payment_allocations (
+    "Id" uuid PRIMARY KEY,
+    "EmployeePaymentId" uuid NOT NULL REFERENCES employee_payments("Id") ON DELETE RESTRICT,
+    "PayrollItemId" uuid NOT NULL REFERENCES payroll_items("Id") ON DELETE RESTRICT,
+    "Amount" numeric(12,2) NOT NULL CHECK ("Amount" > 0)
+);
+
+CREATE TABLE IF NOT EXISTS audit_logs (
+    "Id" uuid PRIMARY KEY,
+    "ActorUserId" uuid,
+    "EntityName" varchar(120) NOT NULL,
+    "EntityId" varchar(120),
+    "Action" varchar(80) NOT NULL,
+    "Reason" varchar(1000),
+    "BeforeJson" text,
+    "AfterJson" text,
+    "OccurredAtUtc" timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS "IX_audit_logs_EntityName_EntityId_OccurredAtUtc" ON audit_logs ("EntityName", "EntityId", "OccurredAtUtc");
+CREATE INDEX IF NOT EXISTS "IX_audit_logs_ActorUserId" ON audit_logs ("ActorUserId");
