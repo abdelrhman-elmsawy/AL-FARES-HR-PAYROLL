@@ -116,7 +116,7 @@ CREATE TABLE IF NOT EXISTS employee_work_schedules (
     "EffectiveTo" date,
     CONSTRAINT "ck_work_schedule_date_range" CHECK ("EffectiveTo" IS NULL OR "EffectiveTo" >= "EffectiveFrom")
 );
-CREATE INDEX IF NOT EXISTS "IX_employee_work_schedules_employee_day_effective" ON employee_work_schedules ("EmployeeId", "DayOfWeek", "EffectiveFrom");
+CREATE UNIQUE INDEX IF NOT EXISTS "IX_employee_work_schedules_employee_day_effective" ON employee_work_schedules ("EmployeeId", "DayOfWeek", "EffectiveFrom");
 
 CREATE TABLE IF NOT EXISTS attendance_sessions (
     "Id" uuid PRIMARY KEY,
