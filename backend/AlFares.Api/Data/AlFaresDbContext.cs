@@ -10,10 +10,16 @@ public sealed class AlFaresDbContext(DbContextOptions<AlFaresDbContext> options)
     public DbSet<Company> Companies => Set<Company>();
     public DbSet<Employee> Employees => Set<Employee>();
     public DbSet<EmployeeSalaryRule> EmployeeSalaryRules => Set<EmployeeSalaryRule>();
+    public DbSet<WorkShift> WorkShifts => Set<WorkShift>();
+    public DbSet<CompanyWorkSchedule> CompanyWorkSchedules => Set<CompanyWorkSchedule>();
     public DbSet<EmployeeWorkSchedule> EmployeeWorkSchedules => Set<EmployeeWorkSchedule>();
+    public DbSet<EmployeeAttendancePin> EmployeeAttendancePins => Set<EmployeeAttendancePin>();
+    public DbSet<LeaveType> LeaveTypes => Set<LeaveType>();
+    public DbSet<LeaveRequest> LeaveRequests => Set<LeaveRequest>();
     public DbSet<AttendanceSession> AttendanceSessions => Set<AttendanceSession>();
     public DbSet<AttendanceEvent> AttendanceEvents => Set<AttendanceEvent>();
     public DbSet<BreakRecord> BreakRecords => Set<BreakRecord>();
+    public DbSet<OvertimeRecord> OvertimeRecords => Set<OvertimeRecord>();
     public DbSet<FinancialTransaction> FinancialTransactions => Set<FinancialTransaction>();
     public DbSet<PayrollPeriod> PayrollPeriods => Set<PayrollPeriod>();
     public DbSet<PayrollItem> PayrollItems => Set<PayrollItem>();
@@ -82,14 +88,96 @@ public sealed class AlFaresDbContext(DbContextOptions<AlFaresDbContext> options)
                 .HasForeignKey(x => x.EmployeeId).OnDelete(DeleteBehavior.Restrict);
         });
 
+        modelBuilder.Entity<WorkShift>(entity =>
+        {
+            entity.ToTable("work_shifts", table =>
+            {
+                table.HasCheckConstraint("ck_work_shift_paid_hours", "\"ExpectedPaidHours\" > 0");
+                table.HasCheckConstraint("ck_work_shift_time_order", "\"IsOvernight\" OR \"EndTime\" > \"StartTime\"");
+                table.HasCheckConstraint("ck_work_shift_date_range", "\"EffectiveTo\" IS NULL OR \"EffectiveTo\" >= \"EffectiveFrom\"");
+            });
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.Code).HasMaxLength(40).IsRequired();
+            entity.Property(x => x.Name).HasMaxLength(120).IsRequired();
+            entity.Property(x => x.ExpectedPaidHours).HasPrecision(5, 2);
+            entity.HasIndex(x => new { x.CompanyId, x.Code }).IsUnique();
+            entity.HasOne(x => x.Company).WithMany()
+                .HasForeignKey(x => x.CompanyId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<CompanyWorkSchedule>(entity =>
+        {
+            entity.ToTable("company_work_schedules", table =>
+            {
+                table.HasCheckConstraint("ck_company_schedule_day", "\"DayOfWeek\" BETWEEN 0 AND 6");
+                table.HasCheckConstraint("ck_company_schedule_date_range", "\"EffectiveTo\" IS NULL OR \"EffectiveTo\" >= \"EffectiveFrom\"");
+                table.HasCheckConstraint("ck_company_workday_has_shift", "NOT \"IsWorkDay\" OR \"WorkShiftId\" IS NOT NULL");
+            });
+            entity.HasKey(x => x.Id);
+            entity.HasIndex(x => new { x.CompanyId, x.DayOfWeek, x.EffectiveFrom }).IsUnique();
+            entity.HasOne(x => x.Company).WithMany()
+                .HasForeignKey(x => x.CompanyId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne(x => x.WorkShift).WithMany()
+                .HasForeignKey(x => x.WorkShiftId).OnDelete(DeleteBehavior.Restrict);
+        });
+
         modelBuilder.Entity<EmployeeWorkSchedule>(entity =>
         {
-            entity.ToTable("employee_work_schedules");
+            entity.ToTable("employee_work_schedules", table =>
+            {
+                table.HasCheckConstraint("ck_employee_schedule_day", "\"DayOfWeek\" BETWEEN 0 AND 6");
+                table.HasCheckConstraint("ck_employee_schedule_date_range", "\"EffectiveTo\" IS NULL OR \"EffectiveTo\" >= \"EffectiveFrom\"");
+            });
             entity.HasKey(x => x.Id);
             entity.Property(x => x.ExpectedPaidHours).HasPrecision(5, 2);
             entity.HasIndex(x => new { x.EmployeeId, x.DayOfWeek, x.EffectiveFrom });
             entity.HasOne(x => x.Employee).WithMany()
                 .HasForeignKey(x => x.EmployeeId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne(x => x.WorkShift).WithMany()
+                .HasForeignKey(x => x.WorkShiftId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<EmployeeAttendancePin>(entity =>
+        {
+            entity.ToTable("employee_attendance_pins", table =>
+            {
+                table.HasCheckConstraint("ck_employee_pin_failed_attempts", "\"FailedAttempts\" >= 0");
+            });
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.PinHash).HasMaxLength(512).IsRequired();
+            entity.HasIndex(x => x.EmployeeId).IsUnique();
+            entity.HasOne(x => x.Employee).WithMany()
+                .HasForeignKey(x => x.EmployeeId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<LeaveType>(entity =>
+        {
+            entity.ToTable("leave_types");
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.Name).HasMaxLength(100).IsRequired();
+            entity.HasIndex(x => new { x.CompanyId, x.Name }).IsUnique();
+            entity.HasOne(x => x.Company).WithMany()
+                .HasForeignKey(x => x.CompanyId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<LeaveRequest>(entity =>
+        {
+            entity.ToTable("leave_requests", table =>
+            {
+                table.HasCheckConstraint("ck_leave_request_date_range", "\"EndsOn\" >= \"StartsOn\"");
+            });
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.Reason).HasMaxLength(1000).IsRequired();
+            entity.Property(x => x.ReviewNotes).HasMaxLength(1000);
+            entity.HasIndex(x => new { x.EmployeeId, x.StartsOn, x.EndsOn });
+            entity.HasOne(x => x.Employee).WithMany()
+                .HasForeignKey(x => x.EmployeeId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne(x => x.LeaveType).WithMany()
+                .HasForeignKey(x => x.LeaveTypeId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<AppUser>().WithMany().HasForeignKey(x => x.RequestedByUserId)
+                .OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<AppUser>().WithMany().HasForeignKey(x => x.ReviewedByUserId)
+                .OnDelete(DeleteBehavior.Restrict);
         });
 
         modelBuilder.Entity<AttendanceSession>(entity =>
@@ -102,6 +190,8 @@ public sealed class AlFaresDbContext(DbContextOptions<AlFaresDbContext> options)
                 .HasFilter("\"CheckOutUtc\" IS NULL");
             entity.HasOne(x => x.Employee).WithMany(x => x.AttendanceSessions)
                 .HasForeignKey(x => x.EmployeeId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne(x => x.WorkShift).WithMany()
+                .HasForeignKey(x => x.WorkShiftId).OnDelete(DeleteBehavior.Restrict);
         });
 
         modelBuilder.Entity<AttendanceEvent>(entity =>
@@ -125,6 +215,29 @@ public sealed class AlFaresDbContext(DbContextOptions<AlFaresDbContext> options)
                 "\"EndedAtUtc\" IS NULL OR \"EndedAtUtc\" >= \"StartedAtUtc\""));
             entity.HasOne(x => x.AttendanceSession).WithMany(x => x.Breaks)
                 .HasForeignKey(x => x.AttendanceSessionId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<OvertimeRecord>(entity =>
+        {
+            entity.ToTable("overtime_records", table =>
+            {
+                table.HasCheckConstraint("ck_overtime_requested_hours", "\"RequestedHours\" > 0");
+                table.HasCheckConstraint("ck_overtime_approved_hours", "\"ApprovedHours\" IS NULL OR \"ApprovedHours\" > 0");
+            });
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.RequestedHours).HasPrecision(7, 2);
+            entity.Property(x => x.ApprovedHours).HasPrecision(7, 2);
+            entity.Property(x => x.AppliedRate).HasPrecision(12, 4);
+            entity.Property(x => x.AppliedMultiplier).HasPrecision(6, 3);
+            entity.Property(x => x.ApprovedAmount).HasPrecision(12, 2);
+            entity.Property(x => x.Reason).HasMaxLength(1000).IsRequired();
+            entity.HasIndex(x => new { x.AttendanceSessionId, x.RequestedAtUtc });
+            entity.HasOne(x => x.AttendanceSession).WithMany()
+                .HasForeignKey(x => x.AttendanceSessionId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<AppUser>().WithMany().HasForeignKey(x => x.RequestedByUserId)
+                .OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<AppUser>().WithMany().HasForeignKey(x => x.ReviewedByUserId)
+                .OnDelete(DeleteBehavior.Restrict);
         });
 
         modelBuilder.Entity<FinancialTransaction>(entity =>
