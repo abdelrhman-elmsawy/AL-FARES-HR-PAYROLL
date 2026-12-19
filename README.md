@@ -4,50 +4,61 @@
 
 نظام ويب عربي لإدارة العاملين والحضور والانصراف والمرتبات والسُلف والمسحوبات.
 
-## Current delivery status
+## حالة التنفيذ الحالية
 
-- [x] React + TypeScript + Vite Arabic RTL frontend foundation.
-- [x] Al Fares navy / gold / cream design system and sidebar branding artwork.
-- [x] ASP.NET Core .NET 10 API host and health endpoints.
-- [x] PostgreSQL EF Core domain model and baseline SQL schema.
-- [x] Salary-policy validation and payroll totals calculation services.
-- [x] Initial backend unit tests and GitHub Actions build/test workflow.
-- [x] Docker Compose foundation for PostgreSQL, API, and frontend.
-- [ ] Authentication, role-based authorization, and manager approval enforcement.
-- [ ] Employee management API and frontend forms connected to the database.
-- [ ] Attendance, breaks, leaves, and shared-device PIN workflows.
-- [ ] Financial transactions, payroll processing, payments, and reporting.
-- [ ] Full integration/security testing and production deployment hardening.
+- [x] واجهة React + TypeScript + Vite باللغة العربية وRTL.
+- [x] هوية بصرية مستوحاة من ألوان وشعار الفارس.
+- [x] ASP.NET Core Web API على .NET 10.
+- [x] PostgreSQL schema وEF Core domain model.
+- [x] ASP.NET Identity للمستخدمين والأدوار.
+- [x] تسجيل دخول JWT مع قفل مؤقت بعد محاولات فاشلة متكررة.
+- [x] إنشاء المدير الأول مرة واحدة من متغيرات البيئة.
+- [x] API لعرض العاملين وإنشاء عامل جديد، مع عزل بيانات الشركة.
+- [x] نموذج واجهة لإضافة العامل ونظام أجره وربطه بالـ API.
+- [x] تحقق من سياسات الأجور وحساب إجمالي بنود المرتب واختبارات وحدات.
+- [x] GitHub Actions للواجهة والـ Backend والتحقق من PostgreSQL schema.
+- [x] أساس Docker Compose لتشغيل PostgreSQL والـ API والواجهة.
+- [ ] الورديات وجداول الدوام الافتراضية والمخصصة.
+- [ ] الحضور والانصراف وتسجيل الجهاز المشترك باستخدام PIN.
+- [ ] الغداء والاستئذان والإجازات والإضافي.
+- [ ] دفتر السُلف والمسحوبات والخصومات والمدفوعات.
+- [ ] دورة المرتبات الكاملة وموافقة المدير والصرف الجزئي.
+- [ ] التقارير، التصدير، واختبارات الأمان والنشر الإنتاجي.
 
-The current dashboard is a UI foundation. Operational employee and payroll data entry is not enabled yet.
+**تنبيه:** النظام في مرحلة التطوير. صفحة العاملين وتسجيل الدخول متصلان بالـ API، لكن لا تستخدمه بعد لحفظ سجلات دوام أو رواتب حقيقية قبل اكتمال الوحدات المالية والتشغيلية ومراجعة الأمان.
 
-## Technology
+## التقنيات
 
 - Frontend: React, TypeScript, Vite.
-- Backend: ASP.NET Core Web API on .NET 10.
-- Data: PostgreSQL and Entity Framework Core.
+- Backend: ASP.NET Core Web API (.NET 10).
+- Authentication: ASP.NET Core Identity + JWT.
+- Database: PostgreSQL + Entity Framework Core.
 - Currency: EGP.
-- Display timezone: Africa/Cairo.
+- Time zone: Africa/Cairo.
 - Language: Arabic RTL.
 
-## Local run with Docker
+## التشغيل المحلي باستخدام Docker
 
-1. Copy `.env.example` to `.env`.
-2. Set a long, unique local value for `POSTGRES_PASSWORD` in `.env`. Keep `.env` private; it is ignored by Git.
-3. Run:
+1. انسخ `.env.example` إلى ملف محلي باسم `.env`.
+2. غيّر `POSTGRES_PASSWORD` إلى كلمة مرور قاعدة قوية وفريدة.
+3. غيّر `Jwt__SigningKey` إلى سر عشوائي جديد لا يقل عن 32 بايت.
+4. أدخل اسم مستخدم المدير الأول في `Bootstrap__ManagerUsername` وكلمة مرور قوية وفريدة في `Bootstrap__ManagerPassword` (12 حرفًا على الأقل، مع أحرف كبيرة وصغيرة وأرقام ورموز).
+5. شغّل:
 
 ```bash
 docker compose up --build
 ```
 
-Local addresses:
-- Frontend: http://localhost:3000
+العناوين المحلية:
+- واجهة النظام: http://localhost:3000
 - API health: http://localhost:8080/health
 - Database health: http://localhost:8080/health/database
 
-The initial PostgreSQL schema is mounted as an initialization script. PostgreSQL runs it only when the data volume is first created. Existing database volumes are not overwritten.
+سجّل الدخول باستخدام بيانات المدير التي وضعتها في ملف `.env`. يتم إنشاء المدير الأول فقط عندما لا يوجد مستخدمون في قاعدة البيانات. لا توجد بيانات دخول افتراضية داخل المستودع.
 
-## Developer checks
+ملف `backend/database/001_initial_schema.sql` يُنفّذ عند إنشاء PostgreSQL volume لأول مرة. إذا كان لديك volume قديم، فلن يعيد PostgreSQL تنفيذ ملف التهيئة تلقائيًا؛ استخدم ترقية قاعدة بيانات مضبوطة ولا تحذف volume يحتوي بيانات.
+
+## فحوصات المطور
 
 Frontend:
 
@@ -65,18 +76,23 @@ dotnet build backend/AlFares.Tests/AlFares.Tests.csproj --configuration Release
 dotnet test backend/AlFares.Tests/AlFares.Tests.csproj --configuration Release
 ```
 
-## Approved operating rules
+GitHub Actions يتحقق من Restore/Build/Tests، وينفذ سكربت PostgreSQL على خدمة اختبار. يتضمن فحص التكامل تشغيل API، إنشاء المدير الأول، تسجيل الدخول، ثم إنشاء عامل وقراءة بياناته.
 
-- Each employee has an effective-dated monthly, daily, or hourly compensation policy.
-- Company work schedules can be customized per employee.
-- Attendance can be recorded by the employee or authorized staff.
-- Shared-device attendance supports employee PIN and supervisor recording.
-- Late deductions follow the employee's policy.
-- Overtime is paid only under the employee's configured policy and required approval.
-- Lunch and permissions have explicit paid/unpaid classifications.
-- Only the manager can approve payroll.
-- Approved financial transactions are corrected through traceable adjustments or reversals, not silent deletion.
+## قواعد التشغيل المعتمدة
 
-## Security
+- لكل عامل سياسة أجر مؤرخة: شهري أو يومي أو بالساعة.
+- مواعيد الشركة الأساسية قابلة للتخصيص لكل عامل.
+- تسجيل الحضور متاح للعامل أو المسؤول.
+- الجهاز المشترك يدعم PIN للعامل وتسجيل المسؤول.
+- خصم التأخير حسب سياسة العامل.
+- الإضافي وفق سياسة العامل وبعد الموافقات المطلوبة.
+- الغداء والاستئذان مصنفان صراحةً كمدفوعين أو غير مدفوعين.
+- المدير وحده يعتمد المرتبات.
+- لا تُحذف الحركات المالية المعتمدة؛ التصحيح يتم بتسوية أو حركة عكسية موثقة.
 
-Do not store real employee personal data, credentials, tokens, or production database files in this repository. It is currently configured as a public repository; switch it to **Private** before adding real company or employee information.
+## الأمان والخصوصية
+
+- لا ترفع بيانات موظفين حقيقية أو كلمات مرور أو رموز وصول أو قواعد بيانات إنتاجية إلى Git.
+- ملف `.env` مستثنى من Git.
+- المستودع حاليًا **Public**. حوّله إلى **Private** قبل إضافة أي بيانات شخصية أو مالية حقيقية.
+- لا يعتبر المشروع جاهزًا للإنتاج قبل استكمال الصلاحيات التفصيلية، النسخ الاحتياطي، TLS، ومراجعة الأمان.
