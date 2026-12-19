@@ -96,13 +96,14 @@ jobs:
           test "$employee_list_status" = "200"
           test "$(jq 'length' /tmp/al-fares-employees.json)" -eq 0
 
-          cat > /tmp/al-fares-create-employee.json <<'JSON'
+          TODAY="$(date -u +%F)"
+          cat > /tmp/al-fares-create-employee.json <<JSON
           {
             "employeeCode": "CI-EMP-001",
             "fullName": "عامل اختبار التكامل",
             "phoneNumber": null,
-            "hireDate": "2026-12-19",
-            "effectiveFrom": "2026-12-19",
+            "hireDate": "$TODAY",
+            "effectiveFrom": "$TODAY",
             "wageType": "monthly",
             "monthlySalary": 5000,
             "dailyRate": null,
@@ -121,7 +122,7 @@ jobs:
             "personalPermissionIsPaid": false,
             "requiresOvertimeApproval": true
           }
-          JSON
+          }
 
           create_status="$(curl --silent --output /tmp/al-fares-created.json --write-out '%{http_code}' \
             -X POST -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
@@ -140,3 +141,45 @@ jobs:
           curl --silent --show-error --fail -H "Authorization: Bearer $token" \
             http://127.0.0.1:5087/api/employees > /tmp/al-fares-employees-after-create.json
           test "$(jq 'length' /tmp/al-fares-employees-after-create.json)" -eq 1
+
+          curl --silent --show-error --fail -X PUT \
+            -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
+            -d '{"pin":"315802"}' \
+            "http://127.0.0.1:5087/api/employees/$employee_id/attendance-pin"
+
+          shared_request='{"employeeCode":"CI-EMP-001","pin":"315802"}'
+          check_in_status="$(curl --silent --output /tmp/al-fares-check-in.json --write-out '%{http_code}' \
+            -X POST -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
+            -d "$shared_request" http://127.0.0.1:5087/api/attendance/shared/check-in)"
+          if [ "$check_in_status" != "201" ]; then
+            cat /tmp/al-fares-check-in.json
+            cat /tmp/al-fares-api.log
+            exit 1
+          fi
+          session_id="$(jq -r '.id' /tmp/al-fares-check-in.json)"
+          test -n "$session_id" && test "$session_id" != "null"
+
+          break_status="$(curl --silent --output /tmp/al-fares-break.json --write-out '%{http_code}' \
+            -X POST -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
+            -d '{"type":"lunch","reason":"CI lunch test"}' \
+            "http://127.0.0.1:5087/api/attendance/$session_id/breaks/start")"
+          if [ "$break_status" != "201" ]; then
+            cat /tmp/al-fares-break.json
+            cat /tmp/al-fares-api.log
+            exit 1
+          fi
+          break_id="$(jq -r '.id' /tmp/al-fares-break.json)"
+          test -n "$break_id" && test "$break_id" != "null"
+
+          curl --silent --show-error --fail -X POST \
+            -H "Authorization: Bearer $token" \
+            "http://127.0.0.1:5087/api/attendance/$session_id/breaks/$break_id/end" \
+            > /tmp/al-fares-break-ended.json
+          jq -e '.status == "completed" and .endedAtUtc != null' /tmp/al-fares-break-ended.json
+
+          curl --silent --show-error --fail -X POST \
+            -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
+            -d "$shared_request" \
+            http://127.0.0.1:5087/api/attendance/shared/check-out \
+            > /tmp/al-fares-check-out.json
+          jq -e '.checkOutUtc != null and .checkInSource == "sharedDevicePin" and .checkOutSource == "sharedDevicePin"' /tmp/al-fares-check-out.json
