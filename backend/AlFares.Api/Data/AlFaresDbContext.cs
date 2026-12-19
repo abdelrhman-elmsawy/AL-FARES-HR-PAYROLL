@@ -60,6 +60,7 @@ public sealed class AlFaresDbContext(DbContextOptions<AlFaresDbContext> options)
             entity.Property(x => x.MonthlyDayDivisor).HasPrecision(6, 2);
             entity.Property(x => x.DailyHours).HasPrecision(5, 2);
             entity.Property(x => x.LateDeductionRate).HasPrecision(12, 4);
+            entity.Property(x => x.AbsenceDeductionRate).HasPrecision(12, 2);
             entity.Property(x => x.OvertimeRate).HasPrecision(12, 4);
             entity.Property(x => x.OvertimeMultiplier).HasPrecision(6, 3);
             entity.HasIndex(x => new { x.EmployeeId, x.EffectiveFrom }).IsUnique();
@@ -103,6 +104,9 @@ public sealed class AlFaresDbContext(DbContextOptions<AlFaresDbContext> options)
             entity.HasKey(x => x.Id);
             entity.Property(x => x.Reason).HasMaxLength(500);
             entity.HasIndex(x => new { x.AttendanceSessionId, x.StartedAtUtc });
+            entity.ToTable(table => table.HasCheckConstraint(
+                "ck_break_record_end_after_start",
+                "\"EndedAtUtc\" IS NULL OR \"EndedAtUtc\" >= \"StartedAtUtc\""));
             entity.HasOne(x => x.AttendanceSession).WithMany(x => x.Breaks)
                 .HasForeignKey(x => x.AttendanceSessionId).OnDelete(DeleteBehavior.Restrict);
         });
@@ -121,6 +125,8 @@ public sealed class AlFaresDbContext(DbContextOptions<AlFaresDbContext> options)
             entity.HasIndex(x => x.IdempotencyKey).IsUnique().HasFilter("\"IdempotencyKey\" IS NOT NULL");
             entity.HasOne(x => x.Employee).WithMany(x => x.FinancialTransactions)
                 .HasForeignKey(x => x.EmployeeId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<FinancialTransaction>().WithMany()
+                .HasForeignKey(x => x.ReversesTransactionId).OnDelete(DeleteBehavior.Restrict);
         });
 
         modelBuilder.Entity<PayrollPeriod>(entity =>
