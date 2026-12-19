@@ -23,6 +23,57 @@ CREATE TABLE IF NOT EXISTS employees (
     CONSTRAINT "UQ_employees_company_code" UNIQUE ("CompanyId", "EmployeeCode")
 );
 CREATE INDEX IF NOT EXISTS "IX_employees_CompanyId_Status" ON employees ("CompanyId", "Status");
+CREATE TABLE IF NOT EXISTS work_shifts (
+    "Id" uuid PRIMARY KEY,
+    "CompanyId" uuid NOT NULL REFERENCES companies("Id") ON DELETE RESTRICT,
+    "Code" varchar(40) NOT NULL,
+    "Name" varchar(120) NOT NULL,
+    "StartTime" time NOT NULL,
+    "EndTime" time NOT NULL,
+    "ExpectedPaidHours" numeric(5,2) NOT NULL CHECK ("ExpectedPaidHours" > 0),
+    "IsOvernight" boolean NOT NULL DEFAULT false,
+    "IsActive" boolean NOT NULL DEFAULT true,
+    "EffectiveFrom" date NOT NULL,
+    "EffectiveTo" date,
+    CONSTRAINT "ck_work_shift_time_order" CHECK ("IsOvernight" OR "EndTime" > "StartTime"),
+    CONSTRAINT "ck_work_shift_date_range" CHECK ("EffectiveTo" IS NULL OR "EffectiveTo" >= "EffectiveFrom"),
+    CONSTRAINT "UQ_work_shifts_company_code" UNIQUE ("CompanyId", "Code")
+);
+
+CREATE TABLE IF NOT EXISTS company_work_schedules (
+    "Id" uuid PRIMARY KEY,
+    "CompanyId" uuid NOT NULL REFERENCES companies("Id") ON DELETE RESTRICT,
+    "DayOfWeek" integer NOT NULL CHECK ("DayOfWeek" BETWEEN 0 AND 6),
+    "WorkShiftId" uuid REFERENCES work_shifts("Id") ON DELETE RESTRICT,
+    "IsWorkDay" boolean NOT NULL,
+    "EffectiveFrom" date NOT NULL,
+    "EffectiveTo" date,
+    CONSTRAINT "ck_company_schedule_date_range" CHECK ("EffectiveTo" IS NULL OR "EffectiveTo" >= "EffectiveFrom"),
+    CONSTRAINT "ck_company_workday_has_shift" CHECK (NOT "IsWorkDay" OR "WorkShiftId" IS NOT NULL),
+    CONSTRAINT "UQ_company_work_schedules_effective" UNIQUE ("CompanyId", "DayOfWeek", "EffectiveFrom")
+);
+
+CREATE TABLE IF NOT EXISTS employee_attendance_pins (
+    "Id" uuid PRIMARY KEY,
+    "EmployeeId" uuid NOT NULL REFERENCES employees("Id") ON DELETE RESTRICT,
+    "PinHash" varchar(512) NOT NULL,
+    "IsActive" boolean NOT NULL DEFAULT true,
+    "FailedAttempts" integer NOT NULL DEFAULT 0 CHECK ("FailedAttempts" >= 0),
+    "LockedUntilUtc" timestamptz,
+    "CreatedAtUtc" timestamptz NOT NULL DEFAULT now(),
+    "UpdatedAtUtc" timestamptz NOT NULL DEFAULT now(),
+    CONSTRAINT "UQ_employee_attendance_pins_employee" UNIQUE ("EmployeeId")
+);
+
+CREATE TABLE IF NOT EXISTS leave_types (
+    "Id" uuid PRIMARY KEY,
+    "CompanyId" uuid NOT NULL REFERENCES companies("Id") ON DELETE RESTRICT,
+    "Name" varchar(100) NOT NULL,
+    "IsPaid" boolean NOT NULL,
+    "IsActive" boolean NOT NULL DEFAULT true,
+    CONSTRAINT "UQ_leave_types_company_name" UNIQUE ("CompanyId", "Name")
+);
+
 
 CREATE TABLE IF NOT EXISTS employee_salary_rules (
     "Id" uuid PRIMARY KEY,
@@ -56,6 +107,8 @@ CREATE TABLE IF NOT EXISTS employee_work_schedules (
     "Id" uuid PRIMARY KEY,
     "EmployeeId" uuid NOT NULL REFERENCES employees("Id") ON DELETE RESTRICT,
     "DayOfWeek" integer NOT NULL CHECK ("DayOfWeek" BETWEEN 0 AND 6),
+    "WorkShiftId" uuid REFERENCES work_shifts("Id") ON DELETE RESTRICT,
+    "IsRestDay" boolean NOT NULL DEFAULT false,
     "StartTime" time NOT NULL,
     "EndTime" time NOT NULL,
     "ExpectedPaidHours" numeric(5,2) NOT NULL CHECK ("ExpectedPaidHours" > 0),
@@ -70,6 +123,7 @@ CREATE TABLE IF NOT EXISTS attendance_sessions (
     "EmployeeId" uuid NOT NULL REFERENCES employees("Id") ON DELETE RESTRICT,
     "WorkDate" date NOT NULL,
     "ShiftCode" varchar(40),
+    "WorkShiftId" uuid REFERENCES work_shifts("Id") ON DELETE RESTRICT,
     "Status" integer NOT NULL DEFAULT 7,
     "CheckInUtc" timestamptz,
     "CheckOutUtc" timestamptz,
@@ -271,3 +325,38 @@ CREATE TABLE IF NOT EXISTS "AspNetUserTokens" (
     "Value" text,
     PRIMARY KEY ("UserId", "LoginProvider", "Name")
 );
+
+CREATE TABLE IF NOT EXISTS leave_requests (
+    "Id" uuid PRIMARY KEY,
+    "EmployeeId" uuid NOT NULL REFERENCES employees("Id") ON DELETE RESTRICT,
+    "LeaveTypeId" uuid NOT NULL REFERENCES leave_types("Id") ON DELETE RESTRICT,
+    "StartsOn" date NOT NULL,
+    "EndsOn" date NOT NULL,
+    "Status" integer NOT NULL DEFAULT 1,
+    "Reason" varchar(1000) NOT NULL,
+    "RequestedByUserId" uuid NOT NULL REFERENCES "AspNetUsers"("Id") ON DELETE RESTRICT,
+    "ReviewedByUserId" uuid REFERENCES "AspNetUsers"("Id") ON DELETE RESTRICT,
+    "ReviewedAtUtc" timestamptz,
+    "ReviewNotes" varchar(1000),
+    "CreatedAtUtc" timestamptz NOT NULL DEFAULT now(),
+    CONSTRAINT "ck_leave_request_date_range" CHECK ("EndsOn" >= "StartsOn")
+);
+CREATE INDEX IF NOT EXISTS "IX_leave_requests_EmployeeId_Dates" ON leave_requests ("EmployeeId", "StartsOn", "EndsOn");
+
+CREATE TABLE IF NOT EXISTS overtime_records (
+    "Id" uuid PRIMARY KEY,
+    "AttendanceSessionId" uuid NOT NULL REFERENCES attendance_sessions("Id") ON DELETE RESTRICT,
+    "RequestedHours" numeric(7,2) NOT NULL CHECK ("RequestedHours" > 0),
+    "ApprovedHours" numeric(7,2) CHECK ("ApprovedHours" IS NULL OR "ApprovedHours" > 0),
+    "CalculationMode" integer NOT NULL,
+    "AppliedRate" numeric(12,4),
+    "AppliedMultiplier" numeric(6,3),
+    "ApprovedAmount" numeric(12,2),
+    "Status" integer NOT NULL DEFAULT 1,
+    "Reason" varchar(1000) NOT NULL DEFAULT '',
+    "RequestedByUserId" uuid NOT NULL REFERENCES "AspNetUsers"("Id") ON DELETE RESTRICT,
+    "ReviewedByUserId" uuid REFERENCES "AspNetUsers"("Id") ON DELETE RESTRICT,
+    "RequestedAtUtc" timestamptz NOT NULL DEFAULT now(),
+    "ReviewedAtUtc" timestamptz
+);
+CREATE INDEX IF NOT EXISTS "IX_overtime_records_SessionId_RequestedAtUtc" ON overtime_records ("AttendanceSessionId", "RequestedAtUtc");
