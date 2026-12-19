@@ -138,6 +138,58 @@ jobs:
             "http://127.0.0.1:5087/api/employees/$employee_id" > /tmp/al-fares-employee-details.json
           jq -e '.employeeCode == "CI-EMP-001" and .salaryRules[0].monthlySalary == 5000' /tmp/al-fares-employee-details.json
 
+          # Provision the first employee account and verify the role boundary before payroll exists.
+          employee_password="CI-Worker-$(openssl rand -hex 8)!Aa9"
+          jq -n --arg username "ci.employee.one" --arg password "$employee_password" \
+            '{username:$username,password:$password}' > /tmp/al-fares-employee-account-request.json
+          account_create_status="$(curl --silent --output /tmp/al-fares-employee-account.json --write-out '%{http_code}' -X POST \
+            -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
+            --data @/tmp/al-fares-employee-account-request.json \
+            "http://127.0.0.1:5087/api/employees/$employee_id/account")"
+          if [ "$account_create_status" != "201" ]; then
+            echo "Employee account creation returned HTTP $account_create_status"
+            cat /tmp/al-fares-employee-account.json
+            cat /tmp/al-fares-api.log
+            exit 1
+          fi
+          employee_user_id="$(jq -r '.id' /tmp/al-fares-employee-account.json)"
+          test -n "$employee_user_id" && test "$employee_user_id" != "null"
+          jq -e '.username == "ci.employee.one" and .employeeId == $employeeId' \
+            --arg employeeId "$employee_id" /tmp/al-fares-employee-account.json
+
+          duplicate_account_status="$(curl --silent --output /tmp/al-fares-employee-duplicate-account.json --write-out '%{http_code}' -X POST \
+            -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
+            --data @/tmp/al-fares-employee-account-request.json \
+            "http://127.0.0.1:5087/api/employees/$employee_id/account")"
+          test "$duplicate_account_status" = "409"
+
+          curl --silent --show-error --fail -H "Content-Type: application/json" \
+            --data @/tmp/al-fares-employee-account-request.json \
+            http://127.0.0.1:5087/api/auth/login > /tmp/al-fares-employee-login.json
+          employee_token="$(jq -r '.accessToken' /tmp/al-fares-employee-login.json)"
+          test -n "$employee_token" && test "$employee_token" != "null"
+          jq -e '.user.roles | index("Employee") != null' /tmp/al-fares-employee-login.json
+
+          manager_self_payslips_status="$(curl --silent --output /tmp/al-fares-manager-payslips-denied.json --write-out '%{http_code}' \
+            -H "Authorization: Bearer $token" http://127.0.0.1:5087/api/payroll/me/payslips)"
+          test "$manager_self_payslips_status" = "403"
+
+          employee_initial_payslips_status="$(curl --silent --output /tmp/al-fares-employee-initial-payslips.json --write-out '%{http_code}' \
+            -H "Authorization: Bearer $employee_token" http://127.0.0.1:5087/api/payroll/me/payslips)"
+          test "$employee_initial_payslips_status" = "200"
+          jq -e 'length == 0' /tmp/al-fares-employee-initial-payslips.json
+
+          employee_payroll_admin_status="$(curl --silent --output /tmp/al-fares-employee-payroll-denied.json --write-out '%{http_code}' \
+            -H "Authorization: Bearer $employee_token" http://127.0.0.1:5087/api/payroll/periods)"
+          test "$employee_payroll_admin_status" = "403"
+          employee_directory_status="$(curl --silent --output /tmp/al-fares-employee-directory-denied.json --write-out '%{http_code}' \
+            -H "Authorization: Bearer $employee_token" http://127.0.0.1:5087/api/employees)"
+          test "$employee_directory_status" = "403"
+          employee_account_creation_status="$(curl --silent --output /tmp/al-fares-employee-account-creation-denied.json --write-out '%{http_code}' -X POST \
+            -H "Authorization: Bearer $employee_token" \
+            "http://127.0.0.1:5087/api/employees/$employee_id/account")"
+          test "$employee_account_creation_status" = "403"
+
           # Leave type and request workflow: create, detect overlap, approve, reject, and audit list.
           leave_type_status="$(curl --silent --output /tmp/al-fares-leave-type.json --write-out '%{http_code}' -X POST \
             -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
@@ -463,3 +515,73 @@ jobs:
           jq -e '.status == "paid" and (.items[0].payments | length == 2) and
             .items[0].paidAmount == .items[0].netPayable and .items[0].balanceDue == 0' \
             /tmp/al-fares-payroll-after-final-payment.json
+
+          # The first employee sees only their own approved payslip, with no internal policy snapshot.
+          curl --silent --show-error --fail -H "Authorization: Bearer $employee_token" \
+            http://127.0.0.1:5087/api/payroll/me/payslips > /tmp/al-fares-employee-payslips.json
+          jq -e 'length == 1 and .[0].employeeCode == "CI-EMP-001" and
+            .[0].status == "paid" and .[0].paidAmount == .[0].netPayable and
+            .[0].balanceDue == 0 and (.[0].payments | length == 2) and
+            ((.[0] | has("policySnapshotJson")) | not)' \
+            /tmp/al-fares-employee-payslips.json
+
+          # Create a second employee after this payroll period is finalized.
+          jq '.employeeCode = "CI-EMP-002" | .fullName = "عامل اختبار ثانٍ"' \
+            /tmp/al-fares-create-employee.json > /tmp/al-fares-create-employee-two.json
+          second_employee_create_status="$(curl --silent --output /tmp/al-fares-created-two.json --write-out '%{http_code}' -X POST \
+            -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
+            --data @/tmp/al-fares-create-employee-two.json \
+            http://127.0.0.1:5087/api/employees)"
+          if [ "$second_employee_create_status" != "201" ]; then
+            echo "Second employee creation returned HTTP $second_employee_create_status"
+            cat /tmp/al-fares-created-two.json
+            cat /tmp/al-fares-api.log
+            exit 1
+          fi
+          second_employee_id="$(jq -r '.id' /tmp/al-fares-created-two.json)"
+          test -n "$second_employee_id" && test "$second_employee_id" != "null"
+
+          second_employee_password="CI-Worker-$(openssl rand -hex 8)!Bb9"
+          jq -n --arg username "ci.employee.two" --arg password "$second_employee_password" \
+            '{username:$username,password:$password}' > /tmp/al-fares-employee-account-two-request.json
+          second_account_status="$(curl --silent --output /tmp/al-fares-employee-account-two.json --write-out '%{http_code}' -X POST \
+            -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
+            --data @/tmp/al-fares-employee-account-two-request.json \
+            "http://127.0.0.1:5087/api/employees/$second_employee_id/account")"
+          if [ "$second_account_status" != "201" ]; then
+            echo "Second employee account creation returned HTTP $second_account_status"
+            cat /tmp/al-fares-employee-account-two.json
+            cat /tmp/al-fares-api.log
+            exit 1
+          fi
+
+          curl --silent --show-error --fail -H "Content-Type: application/json" \
+            --data @/tmp/al-fares-employee-account-two-request.json \
+            http://127.0.0.1:5087/api/auth/login > /tmp/al-fares-employee-two-login.json
+          second_employee_token="$(jq -r '.accessToken' /tmp/al-fares-employee-two-login.json)"
+          test -n "$second_employee_token" && test "$second_employee_token" != "null"
+
+          # Supplying another employee's ID as an untrusted query parameter must not grant access.
+          curl --silent --show-error --fail -H "Authorization: Bearer $second_employee_token" \
+            "http://127.0.0.1:5087/api/payroll/me/payslips?employeeId=$employee_id" \
+            > /tmp/al-fares-employee-two-payslips.json
+          jq -e 'length == 0' /tmp/al-fares-employee-two-payslips.json
+
+          curl --silent --show-error --fail -H "Authorization: Bearer $employee_token" \
+            "http://127.0.0.1:5087/api/payroll/me/payslips?employeeId=$second_employee_id" \
+            > /tmp/al-fares-employee-one-payslips-after-second.json
+          jq -e 'length == 1 and .[0].employeeCode == "CI-EMP-001"' \
+            /tmp/al-fares-employee-one-payslips-after-second.json
+
+          second_employee_payroll_admin_status="$(curl --silent --output /tmp/al-fares-employee-two-payroll-denied.json --write-out '%{http_code}' \
+            -H "Authorization: Bearer $second_employee_token" \
+            http://127.0.0.1:5087/api/payroll/periods)"
+          test "$second_employee_payroll_admin_status" = "403"
+
+          # Deactivating an account invalidates its self-service data access even while its JWT is still valid.
+          docker exec "$db_container_id" psql -U alfare_app -d alfare_hr -v ON_ERROR_STOP=1 \
+            -c 'UPDATE "AspNetUsers" SET "IsActive" = FALSE WHERE "UserName" = '\''ci.employee.two'\'''
+          disabled_employee_payslips_status="$(curl --silent --output /tmp/al-fares-disabled-employee-payslips.json --write-out '%{http_code}' \
+            -H "Authorization: Bearer $second_employee_token" \
+            http://127.0.0.1:5087/api/payroll/me/payslips)"
+          test "$disabled_employee_payslips_status" = "403"
