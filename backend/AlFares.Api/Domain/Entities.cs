@@ -15,6 +15,8 @@ public enum TransactionDirection { AddsToEmployeeBalance = 1, ReducesEmployeeBal
 public enum TransactionStatus { Pending = 1, Approved = 2, Rejected = 3, Reversed = 4 }
 public enum PayrollStatus { Draft = 1, Calculated = 2, Reviewed = 3, Approved = 4, PartiallyPaid = 5, Paid = 6, Cancelled = 7 }
 public enum PayrollLineType { BaseWage = 1, Overtime = 2, Bonus = 3, LateDeduction = 4, AbsenceDeduction = 5, PermissionDeduction = 6, AdvanceSettlement = 7, Withdrawal = 8, OtherDeduction = 9, Adjustment = 10 }
+public enum LeaveRequestStatus { Pending = 1, Approved = 2, Rejected = 3, Cancelled = 4 }
+public enum OvertimeStatus { Pending = 1, Approved = 2, Rejected = 3, Cancelled = 4 }
 
 public sealed class Company
 {
@@ -70,17 +72,109 @@ public sealed class EmployeeSalaryRule
     public DateTimeOffset CreatedAtUtc { get; set; } = DateTimeOffset.UtcNow;
 }
 
+public sealed class WorkShift
+{
+    public Guid Id { get; set; }
+    public Guid CompanyId { get; set; }
+    public required Company Company { get; set; }
+    public required string Code { get; set; }
+    public required string Name { get; set; }
+    public TimeOnly StartTime { get; set; }
+    public TimeOnly EndTime { get; set; }
+    public decimal ExpectedPaidHours { get; set; }
+    public bool IsOvernight { get; set; }
+    public bool IsActive { get; set; } = true;
+    public DateOnly EffectiveFrom { get; set; }
+    public DateOnly? EffectiveTo { get; set; }
+}
+
+public sealed class CompanyWorkSchedule
+{
+    public Guid Id { get; set; }
+    public Guid CompanyId { get; set; }
+    public required Company Company { get; set; }
+    public int DayOfWeek { get; set; }
+    public Guid? WorkShiftId { get; set; }
+    public WorkShift? WorkShift { get; set; }
+    public bool IsWorkDay { get; set; }
+    public DateOnly EffectiveFrom { get; set; }
+    public DateOnly? EffectiveTo { get; set; }
+}
+
 public sealed class EmployeeWorkSchedule
 {
     public Guid Id { get; set; }
     public Guid EmployeeId { get; set; }
     public required Employee Employee { get; set; }
     public int DayOfWeek { get; set; }
+    public Guid? WorkShiftId { get; set; }
+    public WorkShift? WorkShift { get; set; }
+    public bool IsRestDay { get; set; }
     public TimeOnly StartTime { get; set; }
     public TimeOnly EndTime { get; set; }
     public decimal ExpectedPaidHours { get; set; }
     public DateOnly EffectiveFrom { get; set; }
     public DateOnly? EffectiveTo { get; set; }
+}
+
+public sealed class EmployeeAttendancePin
+{
+    public Guid Id { get; set; }
+    public Guid EmployeeId { get; set; }
+    public required Employee Employee { get; set; }
+    public required string PinHash { get; set; }
+    public bool IsActive { get; set; } = true;
+    public int FailedAttempts { get; set; }
+    public DateTimeOffset? LockedUntilUtc { get; set; }
+    public DateTimeOffset CreatedAtUtc { get; set; } = DateTimeOffset.UtcNow;
+    public DateTimeOffset UpdatedAtUtc { get; set; } = DateTimeOffset.UtcNow;
+}
+
+public sealed class LeaveType
+{
+    public Guid Id { get; set; }
+    public Guid CompanyId { get; set; }
+    public required Company Company { get; set; }
+    public required string Name { get; set; }
+    public bool IsPaid { get; set; }
+    public bool IsActive { get; set; } = true;
+}
+
+public sealed class LeaveRequest
+{
+    public Guid Id { get; set; }
+    public Guid EmployeeId { get; set; }
+    public required Employee Employee { get; set; }
+    public Guid LeaveTypeId { get; set; }
+    public required LeaveType LeaveType { get; set; }
+    public DateOnly StartsOn { get; set; }
+    public DateOnly EndsOn { get; set; }
+    public LeaveRequestStatus Status { get; set; } = LeaveRequestStatus.Pending;
+    public required string Reason { get; set; }
+    public Guid RequestedByUserId { get; set; }
+    public Guid? ReviewedByUserId { get; set; }
+    public DateTimeOffset? ReviewedAtUtc { get; set; }
+    public string? ReviewNotes { get; set; }
+    public DateTimeOffset CreatedAtUtc { get; set; } = DateTimeOffset.UtcNow;
+}
+
+public sealed class OvertimeRecord
+{
+    public Guid Id { get; set; }
+    public Guid AttendanceSessionId { get; set; }
+    public required AttendanceSession AttendanceSession { get; set; }
+    public decimal RequestedHours { get; set; }
+    public decimal? ApprovedHours { get; set; }
+    public OvertimeMode CalculationMode { get; set; }
+    public decimal? AppliedRate { get; set; }
+    public decimal? AppliedMultiplier { get; set; }
+    public decimal? ApprovedAmount { get; set; }
+    public OvertimeStatus Status { get; set; } = OvertimeStatus.Pending;
+    public string Reason { get; set; } = string.Empty;
+    public Guid RequestedByUserId { get; set; }
+    public Guid? ReviewedByUserId { get; set; }
+    public DateTimeOffset RequestedAtUtc { get; set; } = DateTimeOffset.UtcNow;
+    public DateTimeOffset? ReviewedAtUtc { get; set; }
 }
 
 public sealed class AttendanceSession
@@ -90,6 +184,8 @@ public sealed class AttendanceSession
     public required Employee Employee { get; set; }
     public DateOnly WorkDate { get; set; }
     public string? ShiftCode { get; set; }
+    public Guid? WorkShiftId { get; set; }
+    public WorkShift? WorkShift { get; set; }
     public AttendanceStatus Status { get; set; } = AttendanceStatus.Incomplete;
     public DateTimeOffset? CheckInUtc { get; set; }
     public DateTimeOffset? CheckOutUtc { get; set; }
