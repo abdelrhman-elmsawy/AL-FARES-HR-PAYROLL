@@ -10,7 +10,7 @@ public static class SalaryPolicyValidator
 
         var errors = new List<string>();
 
-        if (rule.EffectiveTo is not null && rule.EffectiveTo < rule.EffectiveFrom)
+        if (rule.EffectiveTo is { } effectiveTo && effectiveTo < rule.EffectiveFrom)
             errors.Add("The policy end date cannot be earlier than its start date.");
 
         if (rule.GraceMinutes < 0)
@@ -23,9 +23,8 @@ public static class SalaryPolicyValidator
         {
             case WageType.Monthly:
                 RequirePositive(rule.MonthlySalary, "Monthly salary", errors);
-                if (rule.LateDeductionMode is LateDeductionMode.PerMinute or LateDeductionMode.PerHour
-                    && rule.MonthlyDayDivisor is <= 0)
-                    errors.Add("A positive monthly day divisor is required for monthly late deductions.");
+                if (rule.AbsenceDeductionMode == AbsenceDeductionMode.PerScheduledDay)
+                    RequirePositive(rule.MonthlyDayDivisor, "Monthly day divisor", errors);
                 break;
 
             case WageType.Daily:
@@ -43,6 +42,16 @@ public static class SalaryPolicyValidator
 
         if (rule.LateDeductionMode is LateDeductionMode.PerMinute or LateDeductionMode.PerHour or LateDeductionMode.FixedAmount)
             RequirePositive(rule.LateDeductionRate, "Late deduction rate", errors);
+
+        if (rule.AbsenceDeductionMode == AbsenceDeductionMode.FixedAmount)
+            RequirePositive(rule.AbsenceDeductionRate, "Absence deduction rate", errors);
+
+        if (rule.OvertimeMode == OvertimeMode.Multiplier && rule.WageType != WageType.Hourly)
+        {
+            RequirePositive(rule.DailyHours, "Daily paid hours for overtime calculation", errors);
+            if (rule.WageType == WageType.Monthly)
+                RequirePositive(rule.MonthlyDayDivisor, "Monthly day divisor for overtime calculation", errors);
+        }
 
         switch (rule.OvertimeMode)
         {
