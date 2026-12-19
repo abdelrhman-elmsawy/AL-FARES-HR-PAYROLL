@@ -436,11 +436,11 @@ public static class WorkScheduleEndpoints
         return errors;
     }
 
-    private static Dictionary<string, string[]> Validation(string field, string message) =>
+    private static Dictionary<string, string[]> ValidationErrors(string field, string message) =>
         new() { [field] = [message] };
 
     private static IResult Validation(string field, string message) =>
-        Results.ValidationProblem(Validation(field, message));
+        Results.ValidationProblem(ValidationErrors(field, message));
 
     private static bool TryGetCompanyId(ClaimsPrincipal principal, out Guid companyId) =>
         Guid.TryParse(principal.FindFirstValue("company_id"), out companyId);
