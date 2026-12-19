@@ -1,0 +1,398 @@
+using System.Security.Claims;
+using System.Text.Json;
+using AlFares.Api.Data;
+using AlFares.Api.Domain;
+using Microsoft.EntityFrameworkCore;
+
+namespace AlFares.Api.Endpoints;
+
+public static class FinancialEndpoints
+{
+    public static IEndpointRouteBuilder MapFinancialEndpoints(this IEndpointRouteBuilder endpoints)
+    {
+        var group = endpoints.MapGroup("/api/finance")
+            .WithTags("Employee Finance")
+            .RequireAuthorization();
+
+        group.MapGet("/transactions", async (
+            Guid? employeeId,
+            DateOnly? from,
+            DateOnly? to,
+            string? status,
+            ClaimsPrincipal principal,
+            AlFaresDbContext db,
+            CancellationToken cancellationToken) =>
+        {
+            if (!TryCompany(principal, out var companyId))
+                return Results.Unauthorized();
+
+            var query = db.FinancialTransactions.AsNoTracking()
+                .Where(item => item.Employee.CompanyId == companyId);
+
+            if (employeeId.HasValue)
+                query = query.Where(item => item.EmployeeId == employeeId.Value);
+            if (from.HasValue)
+                query = query.Where(item => item.TransactionDateUtc >= LocalDateToUtc(from.Value, TimeZoneInfo.Utc));
+            if (to.HasValue)
+                query = query.Where(item => item.TransactionDateUtc < LocalDateToUtc(to.Value.AddDays(1), TimeZoneInfo.Utc));
+            if (!string.IsNullOrWhiteSpace(status))
+            {
+                if (!Enum.TryParse<TransactionStatus>(status, true, out var parsedStatus))
+                    return Results.ValidationProblem(new Dictionary<string, string[]> { ["status"] = ["حالة الحركة غير صحيحة."] });
+                query = query.Where(item => item.Status == parsedStatus);
+            }
+
+            var records = await query
+                .OrderByDescending(item => item.TransactionDateUtc)
+                .ThenByDescending(item => item.CreatedAtUtc)
+                .Select(item => new FinancialTransactionResponse(
+                    item.Id,
+                    item.EmployeeId,
+                    item.Employee.EmployeeCode,
+                    item.Employee.FullName,
+                    item.Type,
+                    item.Direction,
+                    item.Amount,
+                    item.Status,
+                    item.TransactionDateUtc,
+                    item.Description,
+                    item.RecordedByUserId,
+                    item.ApprovedByUserId,
+                    item.CreatedAtUtc,
+                    item.ReversesTransactionId))
+                .ToListAsync(cancellationToken);
+
+            return Results.Ok(records);
+        })
+        .RequireAuthorization(policy => policy.RequireRole(AppRoles.Manager, AppRoles.Accountant, AppRoles.Supervisor))
+        .WithName("ListFinancialTransactions");
+
+        group.MapGet("/summary", async (
+            Guid? employeeId,
+            DateOnly? from,
+            DateOnly? to,
+            ClaimsPrincipal principal,
+            AlFaresDbContext db,
+            CancellationToken cancellationToken) =>
+        {
+            if (!TryCompany(principal, out var companyId))
+                return Results.Unauthorized();
+
+            var query = db.FinancialTransactions.AsNoTracking()
+                .Where(item => item.Employee.CompanyId == companyId && item.Status == TransactionStatus.Approved);
+
+            if (employeeId.HasValue)
+                query = query.Where(item => item.EmployeeId == employeeId.Value);
+            if (from.HasValue)
+                query = query.Where(item => item.TransactionDateUtc >= LocalDateToUtc(from.Value, TimeZoneInfo.Utc));
+            if (to.HasValue)
+                query = query.Where(item => item.TransactionDateUtc < LocalDateToUtc(to.Value.AddDays(1), TimeZoneInfo.Utc));
+
+            var additions = await query
+                .Where(item => item.Direction == TransactionDirection.AddsToEmployeeBalance)
+                .SumAsync(item => (decimal?)item.Amount, cancellationToken) ?? 0m;
+            var deductions = await query
+                .Where(item => item.Direction == TransactionDirection.ReducesEmployeeBalance)
+                .SumAsync(item => (decimal?)item.Amount, cancellationToken) ?? 0m;
+            var pendingCount = await db.FinancialTransactions.AsNoTracking()
+                .Where(item => item.Employee.CompanyId == companyId
+                    && (!employeeId.HasValue || item.EmployeeId == employeeId.Value)
+                    && item.Status == TransactionStatus.Pending)
+                .CountAsync(cancellationToken);
+
+            return Results.Ok(new FinancialSummary(
+                decimal.Round(additions, 2, MidpointRounding.AwayFromZero),
+                decimal.Round(deductions, 2, MidpointRounding.AwayFromZero),
+                decimal.Round(additions - deductions, 2, MidpointRounding.AwayFromZero),
+                pendingCount));
+        })
+        .RequireAuthorization(policy => policy.RequireRole(AppRoles.Manager, AppRoles.Accountant, AppRoles.Supervisor))
+        .WithName("GetFinancialSummary");
+
+        group.MapPost("/transactions", async (
+            CreateFinancialTransactionRequest request,
+            ClaimsPrincipal principal,
+            AlFaresDbContext db,
+            CancellationToken cancellationToken) =>
+        {
+            if (!TryCompany(principal, out var companyId) || !TryActor(principal, out var actorId))
+                return Results.Unauthorized();
+
+            var description = request.Description?.Trim();
+            if (request.Amount <= 0 || request.Amount > 100000000m)
+                return Results.ValidationProblem(new Dictionary<string, string[]> { ["amount"] = ["قيمة الحركة يجب أن تكون أكبر من صفر ولا تتجاوز 100 مليون جنيه."] });
+            if (string.IsNullOrWhiteSpace(description) || description.Length > 1000)
+                return Results.ValidationProblem(new Dictionary<string, string[]> { ["description"] = ["وصف الحركة مطلوب ولا يزيد عن 1000 حرف."] });
+            if (request.IdempotencyKey?.Length > 100)
+                return Results.ValidationProblem(new Dictionary<string, string[]> { ["idempotencyKey"] = ["مفتاح منع التكرار لا يزيد عن 100 حرف."] });
+            if (request.Type is FinancialTransactionType.Reversal)
+                return Results.ValidationProblem(new Dictionary<string, string[]> { ["type"] = ["لا يمكن إنشاء حركة عكسية يدويًا؛ استخدم إجراء عكس الحركة المعتمدة."] });
+
+            var direction = ResolveDirection(request.Type, request.Direction);
+            if (direction is null)
+                return Results.ValidationProblem(new Dictionary<string, string[]> { ["direction"] = ["التسوية اليدوية تتطلب تحديد اتجاه الحركة."] });
+
+            var employee = await db.Employees.FirstOrDefaultAsync(
+                item => item.Id == request.EmployeeId && item.CompanyId == companyId,
+                cancellationToken);
+            if (employee is null)
+                return Results.NotFound(new { message = "العامل غير موجود داخل الشركة الحالية." });
+
+            var localDate = request.TransactionDate;
+            if (localDate == default)
+                return Results.ValidationProblem(new Dictionary<string, string[]> { ["transactionDate"] = ["تاريخ الحركة مطلوب."] });
+
+            var company = await db.Companies.AsNoTracking()
+                .FirstOrDefaultAsync(item => item.Id == companyId, cancellationToken);
+            if (company is null)
+                return Results.Forbid();
+
+            var transactionDateUtc = LocalDateToUtc(localDate, GetTimeZone(company.TimeZoneId));
+
+            if (!string.IsNullOrWhiteSpace(request.IdempotencyKey))
+            {
+                var existing = await db.FinancialTransactions.AsNoTracking()
+                    .FirstOrDefaultAsync(item => item.IdempotencyKey == request.IdempotencyKey, cancellationToken);
+                if (existing is not null)
+                {
+                    var sameRequest = existing.EmployeeId == request.EmployeeId
+                        && existing.Type == request.Type
+                        && existing.Direction == direction.Value
+                        && existing.Amount == request.Amount
+                        && existing.TransactionDateUtc == transactionDateUtc
+                        && existing.Description == description;
+                    if (!sameRequest)
+                        return Results.Conflict(new { message = "مفتاح الطلب مستخدم بالفعل لحركة مختلفة." });
+
+                    return Results.Ok(new FinancialTransactionCreated(existing.Id, existing.Status, true));
+                }
+            }
+
+            var transaction = new FinancialTransaction
+            {
+                Id = Guid.NewGuid(),
+                EmployeeId = employee.Id,
+                Employee = employee,
+                Type = request.Type,
+                Direction = direction.Value,
+                Amount = decimal.Round(request.Amount, 2, MidpointRounding.AwayFromZero),
+                Status = TransactionStatus.Pending,
+                TransactionDateUtc = transactionDateUtc,
+                Description = description,
+                IdempotencyKey = string.IsNullOrWhiteSpace(request.IdempotencyKey) ? null : request.IdempotencyKey.Trim(),
+                RecordedByUserId = actorId
+            };
+
+            db.FinancialTransactions.Add(transaction);
+            db.AuditLogs.Add(new AuditLog
+            {
+                Id = Guid.NewGuid(),
+                ActorUserId = actorId,
+                EntityName = "FinancialTransaction",
+                EntityId = transaction.Id.ToString(),
+                Action = "Created",
+                Reason = description,
+                AfterJson = JsonSerializer.Serialize(new
+                {
+                    employee.EmployeeCode,
+                    transaction.Type,
+                    transaction.Direction,
+                    transaction.Amount,
+                    transaction.TransactionDateUtc,
+                    transaction.Status
+                })
+            });
+
+            await db.SaveChangesAsync(cancellationToken);
+            return Results.Created(
+                $"/api/finance/transactions/{transaction.Id}",
+                new FinancialTransactionCreated(transaction.Id, transaction.Status, false));
+        })
+        .RequireAuthorization(policy => policy.RequireRole(AppRoles.Manager, AppRoles.Accountant))
+        .WithName("CreateFinancialTransaction");
+
+        group.MapPost("/transactions/{transactionId:guid}/review", async (
+            Guid transactionId,
+            ReviewFinancialTransactionRequest request,
+            ClaimsPrincipal principal,
+            AlFaresDbContext db,
+            CancellationToken cancellationToken) =>
+        {
+            if (!TryCompany(principal, out var companyId) || !TryActor(principal, out var actorId))
+                return Results.Unauthorized();
+
+            var decision = request.Decision?.Trim().ToLowerInvariant();
+            if (decision is not ("approved" or "rejected"))
+                return Results.ValidationProblem(new Dictionary<string, string[]> { ["decision"] = ["القرار يجب أن يكون approved أو rejected."] });
+            if (request.Notes?.Length > 1000)
+                return Results.ValidationProblem(new Dictionary<string, string[]> { ["notes"] = ["ملاحظات المراجعة لا تزيد عن 1000 حرف."] });
+
+            var transaction = await db.FinancialTransactions
+                .Include(item => item.Employee)
+                .FirstOrDefaultAsync(item => item.Id == transactionId && item.Employee.CompanyId == companyId, cancellationToken);
+            if (transaction is null)
+                return Results.NotFound();
+            if (transaction.Status != TransactionStatus.Pending)
+                return Results.Conflict(new { message = "تمت مراجعة الحركة من قبل." });
+
+            var previousStatus = transaction.Status;
+            transaction.Status = decision == "approved" ? TransactionStatus.Approved : TransactionStatus.Rejected;
+            if (decision == "approved")
+                transaction.ApprovedByUserId = actorId;
+
+            db.AuditLogs.Add(new AuditLog
+            {
+                Id = Guid.NewGuid(),
+                ActorUserId = actorId,
+                EntityName = "FinancialTransaction",
+                EntityId = transaction.Id.ToString(),
+                Action = "Reviewed",
+                Reason = request.Notes?.Trim(),
+                BeforeJson = JsonSerializer.Serialize(new { status = previousStatus }),
+                AfterJson = JsonSerializer.Serialize(new { status = transaction.Status, transaction.ApprovedByUserId })
+            });
+
+            await db.SaveChangesAsync(cancellationToken);
+            return Results.Ok(new { transaction.Id, status = transaction.Status, transaction.ApprovedByUserId });
+        })
+        .RequireAuthorization(policy => policy.RequireRole(AppRoles.Manager))
+        .WithName("ReviewFinancialTransaction");
+
+        group.MapPost("/transactions/{transactionId:guid}/reverse", async (
+            Guid transactionId,
+            ReverseFinancialTransactionRequest request,
+            ClaimsPrincipal principal,
+            AlFaresDbContext db,
+            CancellationToken cancellationToken) =>
+        {
+            if (!TryCompany(principal, out var companyId) || !TryActor(principal, out var actorId))
+                return Results.Unauthorized();
+
+            var reason = request.Reason?.Trim();
+            if (string.IsNullOrWhiteSpace(reason) || reason.Length > 1000)
+                return Results.ValidationProblem(new Dictionary<string, string[]> { ["reason"] = ["سبب عكس الحركة مطلوب ولا يزيد عن 1000 حرف."] });
+
+            await using var databaseTransaction = await db.Database.BeginTransactionAsync(cancellationToken);
+            var original = await db.FinancialTransactions
+                .Include(item => item.Employee)
+                .FirstOrDefaultAsync(item => item.Id == transactionId && item.Employee.CompanyId == companyId, cancellationToken);
+            if (original is null)
+                return Results.NotFound();
+            if (original.Status != TransactionStatus.Approved || original.Type == FinancialTransactionType.Reversal)
+                return Results.Conflict(new { message = "يمكن عكس الحركات المعتمدة فقط." });
+
+            var alreadyReversed = await db.FinancialTransactions.AnyAsync(
+                item => item.ReversesTransactionId == original.Id,
+                cancellationToken);
+            if (alreadyReversed)
+                return Results.Conflict(new { message = "تم عكس هذه الحركة من قبل." });
+
+            var reversal = new FinancialTransaction
+            {
+                Id = Guid.NewGuid(),
+                EmployeeId = original.EmployeeId,
+                Employee = original.Employee,
+                Type = FinancialTransactionType.Reversal,
+                Direction = original.Direction == TransactionDirection.AddsToEmployeeBalance
+                    ? TransactionDirection.ReducesEmployeeBalance
+                    : TransactionDirection.AddsToEmployeeBalance,
+                Amount = original.Amount,
+                Status = TransactionStatus.Approved,
+                TransactionDateUtc = DateTimeOffset.UtcNow,
+                Description = reason,
+                RecordedByUserId = actorId,
+                ApprovedByUserId = actorId,
+                ReversesTransactionId = original.Id
+            };
+
+            var previousStatus = original.Status;
+            original.Status = TransactionStatus.Reversed;
+            db.FinancialTransactions.Add(reversal);
+            db.AuditLogs.Add(new AuditLog
+            {
+                Id = Guid.NewGuid(),
+                ActorUserId = actorId,
+                EntityName = "FinancialTransaction",
+                EntityId = original.Id.ToString(),
+                Action = "Reversed",
+                Reason = reason,
+                BeforeJson = JsonSerializer.Serialize(new { status = previousStatus }),
+                AfterJson = JsonSerializer.Serialize(new
+                {
+                    status = original.Status,
+                    reversalId = reversal.Id,
+                    reversal.Direction,
+                    reversal.Amount
+                })
+            });
+
+            await db.SaveChangesAsync(cancellationToken);
+            await databaseTransaction.CommitAsync(cancellationToken);
+            return Results.Created($"/api/finance/transactions/{reversal.Id}",
+                new FinancialTransactionCreated(reversal.Id, reversal.Status, false));
+        })
+        .RequireAuthorization(policy => policy.RequireRole(AppRoles.Manager))
+        .WithName("ReverseFinancialTransaction");
+
+        return endpoints;
+    }
+
+    private static TransactionDirection? ResolveDirection(
+        FinancialTransactionType type,
+        TransactionDirection? requestedDirection) => type switch
+    {
+        FinancialTransactionType.Bonus => TransactionDirection.AddsToEmployeeBalance,
+        FinancialTransactionType.Advance or FinancialTransactionType.Withdrawal
+            or FinancialTransactionType.Deduction or FinancialTransactionType.AdvanceRepayment
+            => TransactionDirection.ReducesEmployeeBalance,
+        FinancialTransactionType.Adjustment => requestedDirection,
+        _ => null
+    };
+
+    private static TimeZoneInfo GetTimeZone(string timeZoneId)
+    {
+        try { return TimeZoneInfo.FindSystemTimeZoneById(timeZoneId); }
+        catch (TimeZoneNotFoundException) { return TimeZoneInfo.Utc; }
+        catch (InvalidTimeZoneException) { return TimeZoneInfo.Utc; }
+    }
+
+    private static DateTimeOffset LocalDateToUtc(DateOnly date, TimeZoneInfo zone)
+    {
+        var localNoon = date.ToDateTime(new TimeOnly(12, 0), DateTimeKind.Unspecified);
+        var utc = TimeZoneInfo.ConvertTimeToUtc(localNoon, zone);
+        return new DateTimeOffset(utc, TimeSpan.Zero);
+    }
+
+    private static bool TryCompany(ClaimsPrincipal principal, out Guid companyId) =>
+        Guid.TryParse(principal.FindFirstValue("company_id"), out companyId);
+    private static bool TryActor(ClaimsPrincipal principal, out Guid actorId) =>
+        Guid.TryParse(principal.FindFirstValue("sub"), out actorId);
+}
+
+public sealed record CreateFinancialTransactionRequest(
+    Guid EmployeeId,
+    FinancialTransactionType Type,
+    decimal Amount,
+    DateOnly TransactionDate,
+    string? Description,
+    string? IdempotencyKey = null,
+    TransactionDirection? Direction = null);
+public sealed record ReviewFinancialTransactionRequest(string? Decision, string? Notes);
+public sealed record ReverseFinancialTransactionRequest(string? Reason);
+public sealed record FinancialTransactionCreated(Guid Id, TransactionStatus Status, bool WasExisting);
+public sealed record FinancialSummary(decimal Additions, decimal Deductions, decimal NetMovement, int PendingCount);
+public sealed record FinancialTransactionResponse(
+    Guid Id,
+    Guid EmployeeId,
+    string EmployeeCode,
+    string EmployeeName,
+    FinancialTransactionType Type,
+    TransactionDirection Direction,
+    decimal Amount,
+    TransactionStatus Status,
+    DateTimeOffset TransactionDateUtc,
+    string Description,
+    Guid RecordedByUserId,
+    Guid? ApprovedByUserId,
+    DateTimeOffset CreatedAtUtc,
+    Guid? ReversesTransactionId);
