@@ -15,11 +15,33 @@ on:
 jobs:
   backend:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: alfare_hr
+          POSTGRES_USER: alfare_app
+          POSTGRES_PASSWORD: ci-only-password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U alfare_app -d alfare_hr"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
+      - name: Validate PostgreSQL baseline schema
+        run: |
+          container_id="$(docker ps --filter "ancestor=postgres:16-alpine" --format "{{.ID}}" | head -n 1)"
+          test -n "$container_id"
+          docker cp backend/database/001_initial_schema.sql "$container_id:/tmp/001_initial_schema.sql"
+          docker exec "$container_id" psql -U alfare_app -d alfare_hr -v ON_ERROR_STOP=1 -f /tmp/001_initial_schema.sql
+          table_count="$(docker exec "$container_id" psql -U alfare_app -d alfare_hr -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE'")"
+          test "$table_count" -eq 14
       - name: Restore
         run: dotnet restore backend/AlFares.Tests/AlFares.Tests.csproj
       - name: Build
