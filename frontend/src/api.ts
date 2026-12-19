@@ -32,7 +32,7 @@ async function readError(response: Response): Promise<string> {
     const validationMessages = body.errors
       ? Object.values(body.errors).flat().filter(Boolean).join(" ")
       : "";
-    return body.message ?? validationMessages ?? body.detail ?? body.title ?? `تعذر إتمام الطلب (HTTP ${response.status}).`;
+    return body.message || validationMessages || body.detail || body.title || `تعذر إتمام الطلب (HTTP ${response.status}).`;
   } catch {
     return `تعذر إتمام الطلب (HTTP ${response.status}).`;
   }
