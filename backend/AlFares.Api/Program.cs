@@ -1,9 +1,12 @@
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Threading.RateLimiting;
 using AlFares.Api.Data;
 using AlFares.Api.Domain;
+using AlFares.Api.Endpoints;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
@@ -13,6 +16,8 @@ var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddProblemDetails();
+builder.Services.ConfigureHttpJsonOptions(options =>
+    options.SerializerOptions.Converters.Add(new JsonStringEnumConverter(JsonNamingPolicy.CamelCase)));
 
 var connectionString = builder.Configuration.GetConnectionString("DefaultConnection");
 var databaseConfigured = !string.IsNullOrWhiteSpace(connectionString);
@@ -210,6 +215,8 @@ app.MapGet("/api/auth/me", async (
 .RequireAuthorization()
 .WithName("CurrentUser")
 .WithTags("Authentication");
+
+app.MapEmployeeEndpoints();
 
 if (databaseConfigured)
     await BootstrapIdentityAsync(app.Services, app.Configuration);
