@@ -82,6 +82,7 @@ CREATE TABLE IF NOT EXISTS attendance_sessions (
     CONSTRAINT "ck_attendance_check_out_after_check_in" CHECK ("CheckOutUtc" IS NULL OR "CheckInUtc" IS NULL OR "CheckOutUtc" >= "CheckInUtc")
 );
 CREATE INDEX IF NOT EXISTS "IX_attendance_sessions_EmployeeId_WorkDate" ON attendance_sessions ("EmployeeId", "WorkDate");
+CREATE UNIQUE INDEX IF NOT EXISTS "IX_attendance_sessions_EmployeeId_Open" ON attendance_sessions ("EmployeeId") WHERE "CheckOutUtc" IS NULL;
 
 CREATE TABLE IF NOT EXISTS attendance_events (
     "Id" uuid PRIMARY KEY,
