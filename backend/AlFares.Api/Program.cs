@@ -227,6 +227,7 @@ app.MapWorkScheduleEndpoints();
 app.MapLeaveEndpoints();
 app.MapOvertimeEndpoints();
 app.MapFinancialEndpoints();
+app.MapPayrollEndpoints();
 
 if (databaseConfigured)
     await BootstrapIdentityAsync(app.Services, app.Configuration);

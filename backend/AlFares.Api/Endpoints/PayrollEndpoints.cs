@@ -1,0 +1,593 @@
+using System.Data;
+using System.Security.Claims;
+using System.Text.Json;
+using AlFares.Api.Data;
+using AlFares.Api.Domain;
+using AlFares.Api.Services;
+using Microsoft.EntityFrameworkCore;
+using Npgsql;
+
+namespace AlFares.Api.Endpoints;
+
+public static class PayrollEndpoints
+{
+    public static IEndpointRouteBuilder MapPayrollEndpoints(this IEndpointRouteBuilder endpoints)
+    {
+        var group = endpoints.MapGroup("/api/payroll/periods")
+            .WithTags("Payroll")
+            .RequireAuthorization();
+
+        group.MapGet("/", async (
+            ClaimsPrincipal principal,
+            AlFaresDbContext db,
+            CancellationToken cancellationToken) =>
+        {
+            if (!TryCompany(principal, out var companyId))
+                return Results.Unauthorized();
+
+            var periods = await db.PayrollPeriods.AsNoTracking()
+                .Where(item => item.CompanyId == companyId)
+                .OrderByDescending(item => item.StartsOn)
+                .Select(item => new PayrollPeriodListItem(
+                    item.Id,
+                    item.StartsOn,
+                    item.EndsOn,
+                    item.Status,
+                    item.Items.Count,
+                    item.Items.Sum(payrollItem => (decimal?)payrollItem.GrossEarnings) ?? 0m,
+                    item.Items.Sum(payrollItem => (decimal?)payrollItem.TotalDeductions) ?? 0m,
+                    item.Items.Sum(payrollItem => (decimal?)payrollItem.NetPayable) ?? 0m,
+                    item.Items.Sum(payrollItem => (decimal?)payrollItem.PaidAmount) ?? 0m,
+                    item.CreatedAtUtc,
+                    item.ApprovedAtUtc))
+                .ToListAsync(cancellationToken);
+
+            return Results.Ok(periods);
+        })
+        .RequireAuthorization(policy => policy.RequireRole(AppRoles.Manager, AppRoles.Accountant))
+        .WithName("ListPayrollPeriods");
+
+        group.MapGet("/{periodId:guid}", async (
+            Guid periodId,
+            ClaimsPrincipal principal,
+            AlFaresDbContext db,
+            CancellationToken cancellationToken) =>
+        {
+            if (!TryCompany(principal, out var companyId))
+                return Results.Unauthorized();
+
+            var period = await db.PayrollPeriods.AsNoTracking()
+                .Include(item => item.Items)
+                    .ThenInclude(item => item.Employee)
+                .Include(item => item.Items)
+                    .ThenInclude(item => item.Lines)
+                .FirstOrDefaultAsync(item => item.Id == periodId && item.CompanyId == companyId,
+                    cancellationToken);
+
+            if (period is null)
+                return Results.NotFound();
+
+            var items = period.Items
+                .OrderBy(item => item.Employee.FullName)
+                .Select(item => new PayrollItemDetails(
+                    item.Id,
+                    item.EmployeeId,
+                    item.Employee.EmployeeCode,
+                    item.Employee.FullName,
+                    item.GrossEarnings,
+                    item.TotalDeductions,
+                    item.NetPayable,
+                    item.PaidAmount,
+                    item.BalanceDue,
+                    item.PolicySnapshotJson,
+                    item.Lines.OrderBy(line => line.Type).ThenBy(line => line.Description)
+                        .Select(line => new PayrollLineDetails(
+                            line.Id, line.Type, line.Direction, line.Amount,
+                            line.Description, line.SourceReference))
+                        .ToArray()))
+                .ToArray();
+
+            return Results.Ok(new PayrollPeriodDetails(
+                period.Id,
+                period.StartsOn,
+                period.EndsOn,
+                period.Status,
+                period.CreatedByUserId,
+                period.CreatedAtUtc,
+                period.ApprovedByManagerUserId,
+                period.ApprovedAtUtc,
+                items));
+        })
+        .RequireAuthorization(policy => policy.RequireRole(AppRoles.Manager, AppRoles.Accountant))
+        .WithName("GetPayrollPeriod");
+
+        group.MapPost("/", async (
+            CreatePayrollPeriodRequest request,
+            ClaimsPrincipal principal,
+            AlFaresDbContext db,
+            CancellationToken cancellationToken) =>
+        {
+            if (!TryCompany(principal, out var companyId)
+                || !TryActor(principal, out var actorId))
+                return Results.Unauthorized();
+
+            if (request.StartsOn == default || request.EndsOn == default)
+                return Results.ValidationProblem(new Dictionary<string, string[]>
+                {
+                    ["dates"] = ["تاريخ بداية ونهاية فترة الرواتب مطلوبان."]
+                });
+
+            if (request.EndsOn < request.StartsOn)
+                return Results.ValidationProblem(new Dictionary<string, string[]>
+                {
+                    ["endsOn"] = ["تاريخ نهاية الفترة لا يمكن أن يسبق تاريخ بدايتها."]
+                });
+
+            if (request.EndsOn == DateOnly.MaxValue
+                || request.EndsOn.DayNumber - request.StartsOn.DayNumber + 1 > 366)
+                return Results.ValidationProblem(new Dictionary<string, string[]>
+                {
+                    ["dates"] = ["فترة الرواتب يجب ألا تتجاوز 366 يومًا."]
+                });
+
+            var companyExists = await db.Companies.AnyAsync(
+                item => item.Id == companyId, cancellationToken);
+            if (!companyExists)
+                return Results.Forbid();
+
+            var overlapping = await db.PayrollPeriods.AnyAsync(item =>
+                item.CompanyId == companyId
+                && item.Status != PayrollStatus.Cancelled
+                && item.StartsOn <= request.EndsOn
+                && item.EndsOn >= request.StartsOn,
+                cancellationToken);
+            if (overlapping)
+                return Results.Conflict(new { message = "توجد فترة رواتب أخرى تتداخل مع التواريخ المحددة." });
+
+            var period = new PayrollPeriod
+            {
+                Id = Guid.NewGuid(),
+                CompanyId = companyId,
+                StartsOn = request.StartsOn,
+                EndsOn = request.EndsOn,
+                Status = PayrollStatus.Draft,
+                CreatedByUserId = actorId
+            };
+
+            db.PayrollPeriods.Add(period);
+            db.AuditLogs.Add(new AuditLog
+            {
+                Id = Guid.NewGuid(),
+                ActorUserId = actorId,
+                EntityName = "PayrollPeriod",
+                EntityId = period.Id.ToString(),
+                Action = "Created",
+                Reason = $"Payroll period {period.StartsOn:yyyy-MM-dd} to {period.EndsOn:yyyy-MM-dd}"
+            });
+
+            try
+            {
+                await db.SaveChangesAsync(cancellationToken);
+            }
+            catch (DbUpdateException exception) when (
+                exception.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
+            {
+                return Results.Conflict(new { message = "فترة الرواتب موجودة بالفعل لهذه الشركة." });
+            }
+
+            return Results.Created($"/api/payroll/periods/{period.Id}",
+                new PayrollPeriodCreated(period.Id, period.StartsOn, period.EndsOn, period.Status));
+        })
+        .RequireAuthorization(policy => policy.RequireRole(AppRoles.Manager))
+        .WithName("CreatePayrollPeriod");
+
+        group.MapPost("/{periodId:guid}/calculate", async (
+            Guid periodId,
+            ClaimsPrincipal principal,
+            AlFaresDbContext db,
+            CancellationToken cancellationToken) =>
+        {
+            if (!TryCompany(principal, out var companyId)
+                || !TryActor(principal, out var actorId))
+                return Results.Unauthorized();
+
+            await using var transaction = await db.Database.BeginTransactionAsync(
+                IsolationLevel.Serializable, cancellationToken);
+
+            var period = await db.PayrollPeriods
+                .FirstOrDefaultAsync(item => item.Id == periodId && item.CompanyId == companyId,
+                    cancellationToken);
+
+            if (period is null)
+                return Results.NotFound();
+
+            if (period.Status != PayrollStatus.Draft)
+                return Results.Conflict(new { message = "يمكن حساب فترة الرواتب وهي في حالة Draft فقط." });
+
+            if (await db.PayrollItems.AnyAsync(item => item.PayrollPeriodId == period.Id, cancellationToken))
+                return Results.Conflict(new { message = "تحتوي فترة الرواتب على نتائج سابقة؛ لن يتم استبدالها تلقائيًا." });
+
+            var company = await db.Companies.AsNoTracking()
+                .FirstOrDefaultAsync(item => item.Id == companyId, cancellationToken);
+            if (company is null)
+                return Results.Forbid();
+
+            TimeZoneInfo timeZone;
+            try
+            {
+                timeZone = TimeZoneInfo.FindSystemTimeZoneById(company.TimeZoneId);
+            }
+            catch (TimeZoneNotFoundException)
+            {
+                return Results.ValidationProblem(new Dictionary<string, string[]>
+                {
+                    ["companyTimeZone"] = [$"المنطقة الزمنية للشركة غير معروفة: {company.TimeZoneId}."]
+                });
+            }
+            catch (InvalidTimeZoneException)
+            {
+                return Results.ValidationProblem(new Dictionary<string, string[]>
+                {
+                    ["companyTimeZone"] = ["إعداد المنطقة الزمنية للشركة غير صالح."]
+                });
+            }
+
+            var employees = await db.Employees.AsNoTracking()
+                .Where(item => item.CompanyId == companyId
+                    && item.Status == EmploymentStatus.Active
+                    && item.HireDate <= period.EndsOn)
+                .OrderBy(item => item.EmployeeCode)
+                .ToListAsync(cancellationToken);
+
+            if (employees.Count == 0)
+                return Results.Conflict(new { message = "لا يوجد موظفون مؤهلون للحساب داخل فترة الرواتب." });
+
+            var employeeIds = employees.Select(item => item.Id).ToArray();
+
+            var salaryRules = await db.EmployeeSalaryRules.AsNoTracking()
+                .Where(item => employeeIds.Contains(item.EmployeeId)
+                    && item.EffectiveFrom <= period.EndsOn
+                    && (item.EffectiveTo == null || item.EffectiveTo >= period.StartsOn))
+                .OrderBy(item => item.EffectiveFrom)
+                .ToListAsync(cancellationToken);
+
+            var employeeSchedules = await db.EmployeeWorkSchedules.AsNoTracking()
+                .Include(item => item.WorkShift)
+                .Where(item => employeeIds.Contains(item.EmployeeId)
+                    && item.EffectiveFrom <= period.EndsOn
+                    && (item.EffectiveTo == null || item.EffectiveTo >= period.StartsOn))
+                .ToListAsync(cancellationToken);
+
+            var companySchedules = await db.CompanyWorkSchedules.AsNoTracking()
+                .Include(item => item.WorkShift)
+                .Where(item => item.CompanyId == companyId
+                    && item.EffectiveFrom <= period.EndsOn
+                    && (item.EffectiveTo == null || item.EffectiveTo >= period.StartsOn))
+                .ToListAsync(cancellationToken);
+
+            var attendanceSessions = await db.AttendanceSessions.AsNoTracking()
+                .Include(item => item.Breaks)
+                .Where(item => employeeIds.Contains(item.EmployeeId)
+                    && item.WorkDate >= period.StartsOn
+                    && item.WorkDate <= period.EndsOn)
+                .ToListAsync(cancellationToken);
+
+            var approvedLeaves = await db.LeaveRequests.AsNoTracking()
+                .Include(item => item.LeaveType)
+                .Where(item => employeeIds.Contains(item.EmployeeId)
+                    && item.Status == LeaveRequestStatus.Approved
+                    && item.StartsOn <= period.EndsOn
+                    && item.EndsOn >= period.StartsOn)
+                .ToListAsync(cancellationToken);
+
+            var approvedOvertime = await db.OvertimeRecords.AsNoTracking()
+                .Include(item => item.AttendanceSession)
+                .Where(item => employeeIds.Contains(item.AttendanceSession.EmployeeId)
+                    && item.Status == OvertimeStatus.Approved
+                    && item.AttendanceSession.WorkDate >= period.StartsOn
+                    && item.AttendanceSession.WorkDate <= period.EndsOn)
+                .ToListAsync(cancellationToken);
+
+            DateTimeOffset transactionStartUtc;
+            DateTimeOffset transactionEndUtc;
+            try
+            {
+                transactionStartUtc = LocalDateToUtc(period.StartsOn, timeZone);
+                transactionEndUtc = LocalDateToUtc(period.EndsOn.AddDays(1), timeZone);
+            }
+            catch (InvalidOperationException)
+            {
+                return Results.ValidationProblem(new Dictionary<string, string[]>
+                {
+                    ["companyTimeZone"] = ["تعذر تحديد بداية أو نهاية يوم محلي صالح في المنطقة الزمنية للشركة."]
+                });
+            }
+
+            var approvedTransactions = await db.FinancialTransactions.AsNoTracking()
+                .Where(item => employeeIds.Contains(item.EmployeeId)
+                    && (item.Status == TransactionStatus.Approved || item.Status == TransactionStatus.Reversed)
+                    && item.TransactionDateUtc >= transactionStartUtc
+                    && item.TransactionDateUtc < transactionEndUtc)
+                .ToListAsync(cancellationToken);
+
+            var calculatedItems = new List<PayrollItem>();
+            var failures = new List<string>();
+
+            foreach (var employee in employees)
+            {
+                var schedules = BuildSchedule(employee.Id, period.StartsOn, period.EndsOn,
+                    employeeSchedules, companySchedules);
+
+                PayrollCalculationResult result;
+                try
+                {
+                    result = PayrollCalculationService.Calculate(
+                        employee,
+                        period.StartsOn,
+                        period.EndsOn,
+                        timeZone,
+                        salaryRules.Where(item => item.EmployeeId == employee.Id).ToArray(),
+                        schedules,
+                        attendanceSessions.Where(item => item.EmployeeId == employee.Id).ToArray(),
+                        approvedLeaves.Where(item => item.EmployeeId == employee.Id).ToArray(),
+                        approvedOvertime.Where(item => item.AttendanceSession.EmployeeId == employee.Id).ToArray(),
+                        approvedTransactions.Where(item => item.EmployeeId == employee.Id).ToArray());
+                }
+                catch (PayrollCalculationException exception)
+                {
+                    failures.AddRange(exception.Errors);
+                    continue;
+                }
+
+                var item = new PayrollItem
+                {
+                    Id = Guid.NewGuid(),
+                    PayrollPeriodId = period.Id,
+                    PayrollPeriod = period,
+                    EmployeeId = employee.Id,
+                    Employee = employee,
+                    GrossEarnings = result.Totals.GrossEarnings,
+                    TotalDeductions = result.Totals.TotalDeductions,
+                    NetPayable = result.Totals.NetPayable,
+                    PaidAmount = 0m,
+                    BalanceDue = result.Totals.NetPayable,
+                    PolicySnapshotJson = result.PolicySnapshotJson
+                };
+
+                foreach (var line in result.Lines)
+                {
+                    item.Lines.Add(new PayrollLineItem
+                    {
+                        Id = Guid.NewGuid(),
+                        PayrollItemId = item.Id,
+                        PayrollItem = item,
+                        Type = line.Type,
+                        Direction = line.Direction,
+                        Amount = line.Amount,
+                        Description = line.Description,
+                        SourceReference = line.SourceReference
+                    });
+                }
+
+                calculatedItems.Add(item);
+            }
+
+            if (failures.Count > 0)
+                return Results.ValidationProblem(new Dictionary<string, string[]>
+                {
+                    ["calculation"] = failures.Distinct().Take(100).ToArray()
+                });
+
+            if (calculatedItems.Count == 0)
+                return Results.Conflict(new { message = "لم يتم إنشاء أي بنود رواتب." });
+
+            db.AttachRange(employees);
+            db.PayrollItems.AddRange(calculatedItems);
+            var previousStatus = period.Status;
+            period.Status = PayrollStatus.Calculated;
+
+            db.AuditLogs.Add(new AuditLog
+            {
+                Id = Guid.NewGuid(),
+                ActorUserId = actorId,
+                EntityName = "PayrollPeriod",
+                EntityId = period.Id.ToString(),
+                Action = "Calculated",
+                BeforeJson = JsonSerializer.Serialize(new { status = previousStatus }),
+                AfterJson = JsonSerializer.Serialize(new
+                {
+                    status = period.Status,
+                    employeeCount = calculatedItems.Count,
+                    grossEarnings = calculatedItems.Sum(item => item.GrossEarnings),
+                    totalDeductions = calculatedItems.Sum(item => item.TotalDeductions),
+                    netPayable = calculatedItems.Sum(item => item.NetPayable)
+                })
+            });
+
+            try
+            {
+                await db.SaveChangesAsync(cancellationToken);
+                await transaction.CommitAsync(cancellationToken);
+            }
+            catch (DbUpdateException exception) when (
+                exception.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
+            {
+                await transaction.RollbackAsync(cancellationToken);
+                return Results.Conflict(new { message = "تم حساب فترة الرواتب بالتزامن؛ حدّث الفترة قبل المتابعة." });
+            }
+
+            return Results.Ok(new PayrollCalculationSummary(
+                period.Id,
+                period.Status,
+                calculatedItems.Count,
+                calculatedItems.Sum(item => item.GrossEarnings),
+                calculatedItems.Sum(item => item.TotalDeductions),
+                calculatedItems.Sum(item => item.NetPayable)));
+        })
+        .RequireAuthorization(policy => policy.RequireRole(AppRoles.Manager, AppRoles.Accountant))
+        .WithName("CalculatePayrollPeriod");
+
+        group.MapPost("/{periodId:guid}/approve", async (
+            Guid periodId,
+            ClaimsPrincipal principal,
+            AlFaresDbContext db,
+            CancellationToken cancellationToken) =>
+        {
+            if (!TryCompany(principal, out var companyId)
+                || !TryActor(principal, out var actorId))
+                return Results.Unauthorized();
+
+            var period = await db.PayrollPeriods
+                .Include(item => item.Items)
+                .FirstOrDefaultAsync(item => item.Id == periodId && item.CompanyId == companyId,
+                    cancellationToken);
+
+            if (period is null)
+                return Results.NotFound();
+
+            if (period.Status != PayrollStatus.Calculated || period.Items.Count == 0)
+                return Results.Conflict(new { message = "يمكن اعتماد فترة الرواتب بعد حسابها بنجاح فقط." });
+
+            period.Status = PayrollStatus.Approved;
+            period.ApprovedByManagerUserId = actorId;
+            period.ApprovedAtUtc = DateTimeOffset.UtcNow;
+
+            db.AuditLogs.Add(new AuditLog
+            {
+                Id = Guid.NewGuid(),
+                ActorUserId = actorId,
+                EntityName = "PayrollPeriod",
+                EntityId = period.Id.ToString(),
+                Action = "Approved",
+                AfterJson = JsonSerializer.Serialize(new
+                {
+                    period.Status,
+                    period.ApprovedByManagerUserId,
+                    period.ApprovedAtUtc
+                })
+            });
+
+            await db.SaveChangesAsync(cancellationToken);
+            return Results.Ok(new
+            {
+                period.Id,
+                status = period.Status,
+                period.ApprovedByManagerUserId,
+                period.ApprovedAtUtc
+            });
+        })
+        .RequireAuthorization(policy => policy.RequireRole(AppRoles.Manager))
+        .WithName("ApprovePayrollPeriod");
+
+        return endpoints;
+    }
+
+    private static Dictionary<DateOnly, PayrollScheduleDay> BuildSchedule(
+        Guid employeeId,
+        DateOnly startsOn,
+        DateOnly endsOn,
+        IReadOnlyList<EmployeeWorkSchedule> employeeSchedules,
+        IReadOnlyList<CompanyWorkSchedule> companySchedules)
+    {
+        var result = new Dictionary<DateOnly, PayrollScheduleDay>();
+
+        for (var date = startsOn; ; date = date.AddDays(1))
+        {
+            var dayOfWeek = (int)date.DayOfWeek;
+            var employeeSchedule = employeeSchedules
+                .Where(item => item.EmployeeId == employeeId
+                    && item.DayOfWeek == dayOfWeek
+                    && item.EffectiveFrom <= date
+                    && (item.EffectiveTo is null || item.EffectiveTo >= date))
+                .OrderByDescending(item => item.EffectiveFrom)
+                .FirstOrDefault();
+
+            if (employeeSchedule is not null)
+            {
+                result[date] = new PayrollScheduleDay(
+                    !employeeSchedule.IsRestDay,
+                    employeeSchedule.WorkShift?.ExpectedPaidHours ?? employeeSchedule.ExpectedPaidHours);
+            }
+            else
+            {
+                var companySchedule = companySchedules
+                    .Where(item => item.DayOfWeek == dayOfWeek
+                        && item.EffectiveFrom <= date
+                        && (item.EffectiveTo is null || item.EffectiveTo >= date))
+                    .OrderByDescending(item => item.EffectiveFrom)
+                    .FirstOrDefault();
+
+                if (companySchedule is not null)
+                {
+                    result[date] = new PayrollScheduleDay(
+                        companySchedule.IsWorkDay && companySchedule.WorkShift is not null,
+                        companySchedule.WorkShift?.ExpectedPaidHours);
+                }
+            }
+
+            if (date == endsOn)
+                break;
+        }
+
+        return result;
+    }
+
+    private static DateTimeOffset LocalDateToUtc(DateOnly date, TimeZoneInfo zone)
+    {
+        var localStart = date.ToDateTime(TimeOnly.MinValue, DateTimeKind.Unspecified);
+        var adjustments = 0;
+        while (zone.IsInvalidTime(localStart) && adjustments < 180)
+        {
+            localStart = localStart.AddMinutes(1);
+            adjustments++;
+        }
+
+        if (zone.IsInvalidTime(localStart))
+            throw new InvalidOperationException("The company timezone has no valid local start time for this date.");
+
+        if (zone.IsAmbiguousTime(localStart))
+        {
+            var earliestUtcOffset = zone.GetAmbiguousTimeOffsets(localStart).Max();
+            return new DateTimeOffset(localStart, earliestUtcOffset).ToUniversalTime();
+        }
+
+        return new DateTimeOffset(TimeZoneInfo.ConvertTimeToUtc(localStart, zone), TimeSpan.Zero);
+    }
+
+    private static bool TryCompany(ClaimsPrincipal principal, out Guid companyId) =>
+        Guid.TryParse(principal.FindFirstValue("company_id"), out companyId);
+
+    private static bool TryActor(ClaimsPrincipal principal, out Guid actorId) =>
+        Guid.TryParse(principal.FindFirstValue("sub"), out actorId);
+}
+
+public sealed record CreatePayrollPeriodRequest(DateOnly StartsOn, DateOnly EndsOn);
+
+public sealed record PayrollPeriodCreated(
+    Guid Id, DateOnly StartsOn, DateOnly EndsOn, PayrollStatus Status);
+
+public sealed record PayrollPeriodListItem(
+    Guid Id, DateOnly StartsOn, DateOnly EndsOn, PayrollStatus Status,
+    int EmployeeCount, decimal GrossEarnings, decimal TotalDeductions,
+    decimal NetPayable, decimal PaidAmount, DateTimeOffset CreatedAtUtc,
+    DateTimeOffset? ApprovedAtUtc);
+
+public sealed record PayrollPeriodDetails(
+    Guid Id, DateOnly StartsOn, DateOnly EndsOn, PayrollStatus Status,
+    Guid CreatedByUserId, DateTimeOffset CreatedAtUtc,
+    Guid? ApprovedByManagerUserId, DateTimeOffset? ApprovedAtUtc,
+    IReadOnlyList<PayrollItemDetails> Items);
+
+public sealed record PayrollItemDetails(
+    Guid Id, Guid EmployeeId, string EmployeeCode, string EmployeeName,
+    decimal GrossEarnings, decimal TotalDeductions, decimal NetPayable,
+    decimal PaidAmount, decimal BalanceDue, string PolicySnapshotJson,
+    IReadOnlyList<PayrollLineDetails> Lines);
+
+public sealed record PayrollLineDetails(
+    Guid Id, PayrollLineType Type, TransactionDirection Direction,
+    decimal Amount, string Description, string? SourceReference);
+
+public sealed record PayrollCalculationSummary(
+    Guid PayrollPeriodId, PayrollStatus Status, int EmployeeCount,
+    decimal GrossEarnings, decimal TotalDeductions, decimal NetPayable);

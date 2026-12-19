@@ -5,7 +5,9 @@ namespace AlFares.Api.Services;
 public sealed record PayrollLineDraft(
     PayrollLineType Type,
     TransactionDirection Direction,
-    decimal Amount);
+    decimal Amount,
+    string Description = "",
+    string? SourceReference = null);
 
 public sealed record PayrollTotals(
     decimal GrossEarnings,

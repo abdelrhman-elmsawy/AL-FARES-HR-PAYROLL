@@ -362,3 +362,47 @@ jobs:
           test "$checkout_events" -eq 1
 
           bash backend/scripts/finance-smoke.sh "$token" "$employee_id" "$work_date"
+
+          payroll_period_status="$(curl --silent --output /tmp/al-fares-payroll-period.json --write-out '%{http_code}' \
+            -X POST -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
+            -d "{\"startsOn\":\"$work_date\",\"endsOn\":\"$work_date\"}" \
+            http://127.0.0.1:5087/api/payroll/periods)"
+          if [ "$payroll_period_status" != "201" ]; then
+            echo "Payroll period returned HTTP $payroll_period_status"
+            cat /tmp/al-fares-payroll-period.json
+            cat /tmp/al-fares-api.log
+            exit 1
+          fi
+          payroll_period_id="$(jq -r '.id' /tmp/al-fares-payroll-period.json)"
+          test -n "$payroll_period_id" && test "$payroll_period_id" != "null"
+          jq -e '.status == "draft" and .startsOn != null and .endsOn != null' /tmp/al-fares-payroll-period.json
+
+          payroll_calculate_status="$(curl --silent --output /tmp/al-fares-payroll-calculated.json --write-out '%{http_code}' \
+            -X POST -H "Authorization: Bearer $token" \
+            "http://127.0.0.1:5087/api/payroll/periods/$payroll_period_id/calculate")"
+          if [ "$payroll_calculate_status" != "200" ]; then
+            echo "Payroll calculation returned HTTP $payroll_calculate_status"
+            cat /tmp/al-fares-payroll-calculated.json
+            cat /tmp/al-fares-api.log
+            exit 1
+          fi
+          jq -e '.status == "calculated" and .employeeCount == 1 and .grossEarnings > 0' \
+            /tmp/al-fares-payroll-calculated.json
+
+          curl --silent --show-error --fail -H "Authorization: Bearer $token" \
+            "http://127.0.0.1:5087/api/payroll/periods/$payroll_period_id" \
+            > /tmp/al-fares-payroll-details.json
+          jq -e '.status == "calculated" and (.items | length == 1) and
+            any(.items[0].lines[]; .type == "baseWage" and .amount > 0)' \
+            /tmp/al-fares-payroll-details.json
+
+          payroll_approve_status="$(curl --silent --output /tmp/al-fares-payroll-approved.json --write-out '%{http_code}' \
+            -X POST -H "Authorization: Bearer $token" \
+            "http://127.0.0.1:5087/api/payroll/periods/$payroll_period_id/approve")"
+          if [ "$payroll_approve_status" != "200" ]; then
+            echo "Payroll approval returned HTTP $payroll_approve_status"
+            cat /tmp/al-fares-payroll-approved.json
+            cat /tmp/al-fares-api.log
+            exit 1
+          fi
+          jq -e '.status == "approved" and .approvedAtUtc != null' /tmp/al-fares-payroll-approved.json
