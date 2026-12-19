@@ -20,6 +20,16 @@ public sealed class DatabaseModelTests
         Assert.Equal("employees", model.FindEntityType(typeof(Employee))?.GetTableName());
         Assert.Equal("attendance_sessions", model.FindEntityType(typeof(AttendanceSession))?.GetTableName());
         Assert.Equal("payroll_items", model.FindEntityType(typeof(PayrollItem))?.GetTableName());
+        Assert.Equal("work_shifts", model.FindEntityType(typeof(WorkShift))?.GetTableName());
+        Assert.Equal("company_work_schedules", model.FindEntityType(typeof(CompanyWorkSchedule))?.GetTableName());
+        Assert.Equal("employee_attendance_pins", model.FindEntityType(typeof(EmployeeAttendancePin))?.GetTableName());
+        Assert.Equal("leave_requests", model.FindEntityType(typeof(LeaveRequest))?.GetTableName());
+        Assert.Equal("overtime_records", model.FindEntityType(typeof(OvertimeRecord))?.GetTableName());
+
+        var pinEntity = model.FindEntityType(typeof(EmployeeAttendancePin));
+        Assert.NotNull(pinEntity);
+        Assert.Contains(pinEntity!.GetIndexes(), index =>
+            index.IsUnique && index.Properties.Any(property => property.Name == nameof(EmployeeAttendancePin.EmployeeId)));
 
         var attendanceEntity = model.FindEntityType(typeof(AttendanceSession));
         Assert.NotNull(attendanceEntity);
