@@ -21,14 +21,13 @@ public static class WorkScheduleEndpoints
             if (!TryGetCompanyId(principal, out var companyId))
                 return Results.Unauthorized();
 
-            var shifts = await db.WorkShifts.AsNoTracking()
+            var shiftEntities = await db.WorkShifts.AsNoTracking()
                 .Where(item => item.CompanyId == companyId)
                 .OrderBy(item => item.StartTime)
                 .ThenBy(item => item.Name)
-                .Select(item => ToShiftResponse(item))
                 .ToListAsync(cancellationToken);
 
-            return Results.Ok(shifts);
+            return Results.Ok(shiftEntities.Select(ToShiftResponse).ToList());
         })
         .RequireAuthorization(policy => policy.RequireRole(AppRoles.Manager, AppRoles.Accountant, AppRoles.Supervisor))
         .WithName("ListWorkShifts");
@@ -147,6 +146,11 @@ public static class WorkScheduleEndpoints
             if (errors.Count > 0)
                 return Results.ValidationProblem(errors);
 
+            var company = await db.Companies.FirstOrDefaultAsync(
+                item => item.Id == companyId, cancellationToken);
+            if (company is null)
+                return Results.Forbid();
+
             var requestedShiftIds = request.Days
                 .Where(day => day.IsWorkDay)
                 .Select(day => day.WorkShiftId!.Value)
@@ -188,7 +192,7 @@ public static class WorkScheduleEndpoints
                 {
                     Id = Guid.NewGuid(),
                     CompanyId = companyId,
-                    Company = null!,
+                    Company = company,
                     DayOfWeek = day.DayOfWeek,
                     WorkShiftId = day.IsWorkDay ? day.WorkShiftId : null,
                     IsWorkDay = day.IsWorkDay,
