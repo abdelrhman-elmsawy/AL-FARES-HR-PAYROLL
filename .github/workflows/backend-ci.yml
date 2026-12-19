@@ -360,3 +360,5 @@ jobs:
           checkout_events="$(docker exec "$db_container_id" psql -U alfare_app -d alfare_hr -tAc "SELECT count(*) FROM attendance_events WHERE \"AttendanceSessionId\" = '$session_id' AND \"EventType\" = 2")"
           test "$checkin_events" -eq 1
           test "$checkout_events" -eq 1
+
+          bash backend/scripts/finance-smoke.sh "$token" "$employee_id" "$work_date"
