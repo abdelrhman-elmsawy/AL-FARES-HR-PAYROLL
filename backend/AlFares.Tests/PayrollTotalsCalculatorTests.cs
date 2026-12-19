@@ -1,0 +1,50 @@
+using AlFares.Api.Domain;
+using AlFares.Api.Services;
+
+namespace AlFares.Tests;
+
+public sealed class PayrollTotalsCalculatorTests
+{
+    [Fact]
+    public void Calculate_SumsEarningsAndDeductionsSeparately()
+    {
+        var lines = new[]
+        {
+            new PayrollLineDraft(PayrollLineType.BaseWage, TransactionDirection.AddsToEmployeeBalance, 6000m),
+            new PayrollLineDraft(PayrollLineType.Overtime, TransactionDirection.AddsToEmployeeBalance, 250m),
+            new PayrollLineDraft(PayrollLineType.AdvanceSettlement, TransactionDirection.ReducesEmployeeBalance, 500m),
+            new PayrollLineDraft(PayrollLineType.Withdrawal, TransactionDirection.ReducesEmployeeBalance, 300m),
+            new PayrollLineDraft(PayrollLineType.LateDeduction, TransactionDirection.ReducesEmployeeBalance, 200m)
+        };
+
+        var result = PayrollTotalsCalculator.Calculate(lines);
+
+        Assert.Equal(6250m, result.GrossEarnings);
+        Assert.Equal(1000m, result.TotalDeductions);
+        Assert.Equal(5250m, result.NetPayable);
+    }
+
+    [Fact]
+    public void Calculate_RejectsNegativeLineAmounts()
+    {
+        var lines = new[]
+        {
+            new PayrollLineDraft(PayrollLineType.BaseWage, TransactionDirection.AddsToEmployeeBalance, -1m)
+        };
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => PayrollTotalsCalculator.Calculate(lines));
+    }
+
+    [Fact]
+    public void Calculate_RoundsCurrencyToTwoDecimalsAwayFromZero()
+    {
+        var lines = new[]
+        {
+            new PayrollLineDraft(PayrollLineType.Bonus, TransactionDirection.AddsToEmployeeBalance, 10.125m)
+        };
+
+        var result = PayrollTotalsCalculator.Calculate(lines);
+
+        Assert.Equal(10.13m, result.NetPayable);
+    }
+}
