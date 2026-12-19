@@ -28,6 +28,12 @@ services:
     environment:
       ASPNETCORE_URLS: http://+:8080
       ConnectionStrings__DefaultConnection: Host=postgres;Port=5432;Database=${POSTGRES_DB:-alfare_hr};Username=${POSTGRES_USER:-alfare_app};Password=${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in your local .env file}
+      Jwt__SigningKey: ${Jwt__SigningKey:?Set Jwt__SigningKey in your local .env file}
+      Jwt__Issuer: ${Jwt__Issuer:-AlFares.HR}
+      Jwt__Audience: ${Jwt__Audience:-AlFares.HR.Client}
+      Bootstrap__ManagerUsername: ${Bootstrap__ManagerUsername:-}
+      Bootstrap__ManagerPassword: ${Bootstrap__ManagerPassword:-}
+      Bootstrap__CompanyName: ${Bootstrap__CompanyName:-شركة الفارس لتجارة واستيراد الأدوات المنزلية}
     depends_on:
       postgres:
         condition: service_healthy
