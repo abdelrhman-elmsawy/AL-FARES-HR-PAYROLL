@@ -1,5 +1,13 @@
+using System.IdentityModel.Tokens.Jwt;
+using System.Security.Claims;
+using System.Text;
+using System.Threading.RateLimiting;
 using AlFares.Api.Data;
+using AlFares.Api.Domain;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.IdentityModel.Tokens;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -15,10 +23,86 @@ if (databaseConfigured)
         options.UseNpgsql(connectionString));
 }
 
+var signingKeyText = builder.Configuration["Jwt:SigningKey"];
+if (string.IsNullOrWhiteSpace(signingKeyText) || Encoding.UTF8.GetByteCount(signingKeyText) < 32)
+{
+    throw new InvalidOperationException(
+        "Jwt:SigningKey must be configured with a random secret of at least 32 UTF-8 bytes.");
+}
+
+var issuer = builder.Configuration["Jwt:Issuer"] ?? "AlFares.HR";
+var audience = builder.Configuration["Jwt:Audience"] ?? "AlFares.HR.Client";
+var signingKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(signingKeyText));
+var accessTokenMinutes = Math.Clamp(
+    builder.Configuration.GetValue<int?>("Jwt:AccessTokenMinutes") ?? 30, 5, 60);
+
+builder.Services.AddIdentityCore<AppUser>(options =>
+{
+    options.Password.RequiredLength = 12;
+    options.Password.RequireDigit = true;
+    options.Password.RequireLowercase = true;
+    options.Password.RequireUppercase = true;
+    options.Password.RequireNonAlphanumeric = true;
+
+    options.Lockout.AllowedForNewUsers = true;
+    options.Lockout.DefaultLockoutTimeSpan = TimeSpan.FromMinutes(15);
+    options.Lockout.MaxFailedAccessAttempts = 5;
+
+    options.User.RequireUniqueEmail = false;
+})
+.AddRoles<IdentityRole<Guid>>()
+.AddEntityFrameworkStores<AlFaresDbContext>()
+.AddSignInManager();
+
+builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
+    .AddJwtBearer(options =>
+    {
+        options.MapInboundClaims = false;
+        options.TokenValidationParameters = new TokenValidationParameters
+        {
+            ValidateIssuer = true,
+            ValidIssuer = issuer,
+            ValidateAudience = true,
+            ValidAudience = audience,
+            ValidateLifetime = true,
+            ValidateIssuerSigningKey = true,
+            IssuerSigningKey = signingKey,
+            ClockSkew = TimeSpan.FromMinutes(1),
+            NameClaimType = "name",
+            RoleClaimType = "role"
+        };
+    });
+
+builder.Services.AddAuthorization();
+builder.Services.AddCors(options =>
+{
+    var frontendOrigin = builder.Configuration["Frontend:Origin"] ?? "http://localhost:3000";
+    options.AddPolicy("Frontend", policy =>
+        policy.WithOrigins(frontendOrigin).AllowAnyHeader().AllowAnyMethod());
+});
+
+builder.Services.AddRateLimiter(options =>
+{
+    options.AddPolicy("login", httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey: httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            factory: _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 5,
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0,
+                AutoReplenishment = true
+            }));
+});
+
 var app = builder.Build();
 
 app.UseExceptionHandler();
 app.UseHttpsRedirection();
+app.UseCors("Frontend");
+app.UseRateLimiter();
+app.UseAuthentication();
+app.UseAuthorization();
 
 app.MapGet("/health", () => Results.Ok(new
 {
@@ -48,6 +132,159 @@ else
         .WithName("DatabaseHealthCheck").WithTags("System");
 }
 
-app.Run();
+app.MapPost("/api/auth/login", async (
+    LoginRequest request,
+    UserManager<AppUser> userManager,
+    SignInManager<AppUser> signInManager) =>
+{
+    if (string.IsNullOrWhiteSpace(request.Username) || string.IsNullOrWhiteSpace(request.Password))
+        return Results.BadRequest(new { message = "اسم المستخدم وكلمة المرور مطلوبان." });
+
+    var user = await userManager.FindByNameAsync(request.Username.Trim());
+    if (user is null || !user.IsActive || user.CompanyId == Guid.Empty)
+        return Results.Unauthorized();
+
+    var passwordCheck = await signInManager.CheckPasswordSignInAsync(
+        user, request.Password, lockoutOnFailure: true);
+
+    if (!passwordCheck.Succeeded)
+        return Results.Unauthorized();
+
+    var roles = await userManager.GetRolesAsync(user);
+    if (roles.Count == 0)
+        return Results.Unauthorized();
+
+    var now = DateTime.UtcNow;
+    var claims = new List<Claim>
+    {
+        new(JwtRegisteredClaimNames.Sub, user.Id.ToString()),
+        new(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString()),
+        new("name", user.UserName ?? string.Empty),
+        new("company_id", user.CompanyId.ToString())
+    };
+    claims.AddRange(roles.Select(role => new Claim("role", role)));
+
+    var token = new JwtSecurityToken(
+        issuer: issuer,
+        audience: audience,
+        claims: claims,
+        notBefore: now,
+        expires: now.AddMinutes(accessTokenMinutes),
+        signingCredentials: new SigningCredentials(signingKey, SecurityAlgorithms.HmacSha256));
+
+    return Results.Ok(new
+    {
+        accessToken = new JwtSecurityTokenHandler().WriteToken(token),
+        tokenType = "Bearer",
+        expiresAtUtc = token.ValidTo,
+        user = new { id = user.Id, username = user.UserName, roles }
+    });
+})
+.AllowAnonymous()
+.RequireRateLimiting("login")
+.WithName("Login")
+.WithTags("Authentication");
+
+app.MapGet("/api/auth/me", async (
+    ClaimsPrincipal principal,
+    UserManager<AppUser> userManager) =>
+{
+    var subject = principal.FindFirstValue(JwtRegisteredClaimNames.Sub);
+    if (!Guid.TryParse(subject, out var userId))
+        return Results.Unauthorized();
+
+    var user = await userManager.FindByIdAsync(userId.ToString());
+    if (user is null || !user.IsActive)
+        return Results.Unauthorized();
+
+    var roles = await userManager.GetRolesAsync(user);
+    return Results.Ok(new
+    {
+        id = user.Id,
+        username = user.UserName,
+        companyId = user.CompanyId,
+        employeeId = user.EmployeeId,
+        roles
+    });
+})
+.RequireAuthorization()
+.WithName("CurrentUser")
+.WithTags("Authentication");
+
+if (databaseConfigured)
+    await BootstrapIdentityAsync(app.Services, app.Configuration);
+
+await app.RunAsync();
+
+static async Task BootstrapIdentityAsync(IServiceProvider services, IConfiguration configuration)
+{
+    await using var scope = services.CreateAsyncScope();
+    var scopedServices = scope.ServiceProvider;
+    var db = scopedServices.GetRequiredService<AlFaresDbContext>();
+
+    if (!await db.Database.CanConnectAsync())
+        return;
+
+    var roleManager = scopedServices.GetRequiredService<RoleManager<IdentityRole<Guid>>>();
+    foreach (var roleName in AppRoles.All)
+    {
+        if (await roleManager.RoleExistsAsync(roleName))
+            continue;
+
+        var role = new IdentityRole<Guid>
+        {
+            Id = Guid.NewGuid(),
+            Name = roleName,
+            NormalizedName = roleName.ToUpperInvariant()
+        };
+        var roleResult = await roleManager.CreateAsync(role);
+        if (!roleResult.Succeeded)
+            throw new InvalidOperationException(
+                $"Unable to initialize role '{roleName}': {string.Join("; ", roleResult.Errors.Select(x => x.Description))}");
+    }
+
+    var bootstrapUsername = configuration["Bootstrap:ManagerUsername"];
+    var bootstrapPassword = configuration["Bootstrap:ManagerPassword"];
+    if (string.IsNullOrWhiteSpace(bootstrapUsername) || string.IsNullOrWhiteSpace(bootstrapPassword))
+        return;
+
+    var userManager = scopedServices.GetRequiredService<UserManager<AppUser>>();
+    if (await userManager.Users.AnyAsync())
+        return;
+
+    var company = await db.Companies.OrderBy(x => x.CreatedAtUtc).FirstOrDefaultAsync();
+    if (company is null)
+    {
+        company = new Company
+        {
+            Id = Guid.NewGuid(),
+            Name = configuration["Bootstrap:CompanyName"] ?? "شركة الفارس لتجارة واستيراد الأدوات المنزلية",
+            CurrencyCode = "EGP",
+            TimeZoneId = "Africa/Cairo"
+        };
+        db.Companies.Add(company);
+        await db.SaveChangesAsync();
+    }
+
+    var manager = new AppUser
+    {
+        Id = Guid.NewGuid(),
+        UserName = bootstrapUsername.Trim(),
+        CompanyId = company.Id,
+        IsActive = true
+    };
+
+    var createResult = await userManager.CreateAsync(manager, bootstrapPassword);
+    if (!createResult.Succeeded)
+        throw new InvalidOperationException(
+            $"Unable to create the initial manager. Check the bootstrap password policy: {string.Join("; ", createResult.Errors.Select(x => x.Description))}");
+
+    var roleAssignment = await userManager.AddToRoleAsync(manager, AppRoles.Manager);
+    if (!roleAssignment.Succeeded)
+        throw new InvalidOperationException(
+            $"Unable to assign the Manager role: {string.Join("; ", roleAssignment.Errors.Select(x => x.Description))}");
+}
+
+public sealed record LoginRequest(string? Username, string? Password);
 
 public partial class Program { }
