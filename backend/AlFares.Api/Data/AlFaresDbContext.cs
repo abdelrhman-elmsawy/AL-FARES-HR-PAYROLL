@@ -130,7 +130,7 @@ public sealed class AlFaresDbContext(DbContextOptions<AlFaresDbContext> options)
             });
             entity.HasKey(x => x.Id);
             entity.Property(x => x.ExpectedPaidHours).HasPrecision(5, 2);
-            entity.HasIndex(x => new { x.EmployeeId, x.DayOfWeek, x.EffectiveFrom });
+            entity.HasIndex(x => new { x.EmployeeId, x.DayOfWeek, x.EffectiveFrom }).IsUnique();
             entity.HasOne(x => x.Employee).WithMany()
                 .HasForeignKey(x => x.EmployeeId).OnDelete(DeleteBehavior.Restrict);
             entity.HasOne(x => x.WorkShift).WithMany()
