@@ -41,7 +41,7 @@ jobs:
           docker cp backend/database/001_initial_schema.sql "$container_id:/tmp/001_initial_schema.sql"
           docker exec "$container_id" psql -U alfare_app -d alfare_hr -v ON_ERROR_STOP=1 -f /tmp/001_initial_schema.sql
           table_count="$(docker exec "$container_id" psql -U alfare_app -d alfare_hr -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE'")"
-          test "$table_count" -eq 21
+          test "$table_count" -eq 27
       - name: Restore
         run: dotnet restore backend/AlFares.Tests/AlFares.Tests.csproj
       - name: Build
