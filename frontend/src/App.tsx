@@ -158,7 +158,7 @@ export default function App() {
     return ["الرئيسية", "إدارة الموارد البشرية", "الحسابات", "الإدارة"].map((group) => ({
       group, items: filtered.filter((item) => item.group === group)
     })).filter((group) => group.items.length);
-  }, [query, canViewStaffOperations]);
+  }, [query, canViewStaffOperations, canViewFinance]);
 
   if (!session) {
     return <LoginPage onLogin={(value) => { setSession(value); setActive("overview"); }} />;
