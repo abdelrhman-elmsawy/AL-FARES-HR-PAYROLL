@@ -185,6 +185,7 @@ public sealed class AlFaresDbContext(DbContextOptions<AlFaresDbContext> options)
             entity.ToTable("attendance_sessions");
             entity.HasKey(x => x.Id);
             entity.Property(x => x.ShiftCode).HasMaxLength(40);
+            entity.Property(x => x.ExpectedPaidHours).HasPrecision(5, 2);
             entity.HasIndex(x => new { x.EmployeeId, x.WorkDate });
             entity.HasIndex(x => x.EmployeeId).IsUnique()
                 .HasFilter("\"CheckOutUtc\" IS NULL");
