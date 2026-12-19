@@ -1,9 +1,11 @@
 using AlFares.Api.Domain;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
 
 namespace AlFares.Api.Data;
 
-public sealed class AlFaresDbContext(DbContextOptions<AlFaresDbContext> options) : DbContext(options)
+public sealed class AlFaresDbContext(DbContextOptions<AlFaresDbContext> options) : IdentityDbContext<AppUser, IdentityRole<Guid>, Guid>(options)
 {
     public DbSet<Company> Companies => Set<Company>();
     public DbSet<Employee> Employees => Set<Employee>();
@@ -23,6 +25,18 @@ public sealed class AlFaresDbContext(DbContextOptions<AlFaresDbContext> options)
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
+
+        modelBuilder.Entity<AppUser>(entity =>
+        {
+            entity.ToTable("AspNetUsers");
+            entity.Property(x => x.IsActive).IsRequired();
+            entity.HasIndex(x => x.EmployeeId).IsUnique()
+                .HasFilter("\"EmployeeId\" IS NOT NULL");
+            entity.HasOne<Company>().WithMany().HasForeignKey(x => x.CompanyId)
+                .OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<Employee>().WithMany().HasForeignKey(x => x.EmployeeId)
+                .OnDelete(DeleteBehavior.Restrict);
+        });
 
         modelBuilder.Entity<Company>(entity =>
         {
