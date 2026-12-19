@@ -138,6 +138,96 @@ jobs:
             "http://127.0.0.1:5087/api/employees/$employee_id" > /tmp/al-fares-employee-details.json
           jq -e '.employeeCode == "CI-EMP-001" and .salaryRules[0].monthlySalary == 5000' /tmp/al-fares-employee-details.json
 
+          # Leave type and request workflow: create, detect overlap, approve, reject, and audit list.
+          leave_type_status="$(curl --silent --output /tmp/al-fares-leave-type.json --write-out '%{http_code}' -X POST \
+            -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
+            -d '{"name":"إجازة اختبار التكامل","isPaid":true}' \
+            http://127.0.0.1:5087/api/leaves/types)"
+          if [ "$leave_type_status" != "201" ]; then
+            echo "Leave type returned HTTP $leave_type_status"
+            cat /tmp/al-fares-leave-type.json
+            cat /tmp/al-fares-api.log
+            exit 1
+          fi
+          leave_type_id="$(jq -r '.id' /tmp/al-fares-leave-type.json)"
+          test -n "$leave_type_id" && test "$leave_type_id" != "null"
+          jq -e '.name == "إجازة اختبار التكامل" and .isPaid == true and .isActive == true' /tmp/al-fares-leave-type.json
+
+          curl --silent --show-error --fail -H "Authorization: Bearer $token" \
+            http://127.0.0.1:5087/api/leaves/types > /tmp/al-fares-leave-types.json
+          jq -e --arg id "$leave_type_id" 'any(.[]; .id == $id and .isPaid == true)' /tmp/al-fares-leave-types.json
+
+          jq -n --arg employee "$employee_id" --arg type "$leave_type_id" --arg date "$TODAY" \
+            '{employeeId:$employee,leaveTypeId:$type,startsOn:$date,endsOn:$date,reason:"CI leave approval test"}' \
+            > /tmp/al-fares-leave-request.json
+          leave_request_status="$(curl --silent --output /tmp/al-fares-leave-created.json --write-out '%{http_code}' -X POST \
+            -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
+            --data @/tmp/al-fares-leave-request.json http://127.0.0.1:5087/api/leaves/requests)"
+          if [ "$leave_request_status" != "201" ]; then
+            echo "Leave request returned HTTP $leave_request_status"
+            cat /tmp/al-fares-leave-created.json
+            cat /tmp/al-fares-api.log
+            exit 1
+          fi
+          leave_request_id="$(jq -r '.id' /tmp/al-fares-leave-created.json)"
+          test -n "$leave_request_id" && test "$leave_request_id" != "null"
+          jq -e '.status == "pending"' /tmp/al-fares-leave-created.json
+
+          duplicate_leave_status="$(curl --silent --output /tmp/al-fares-leave-overlap.json --write-out '%{http_code}' -X POST \
+            -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
+            --data @/tmp/al-fares-leave-request.json http://127.0.0.1:5087/api/leaves/requests)"
+          test "$duplicate_leave_status" = "409"
+
+          approval_status="$(curl --silent --output /tmp/al-fares-leave-approved.json --write-out '%{http_code}' -X POST \
+            -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
+            -d '{"decision":"approved","notes":"CI approval"}' \
+            "http://127.0.0.1:5087/api/leaves/requests/$leave_request_id/review")"
+          if [ "$approval_status" != "200" ]; then
+            echo "Leave approval returned HTTP $approval_status"
+            cat /tmp/al-fares-leave-approved.json
+            cat /tmp/al-fares-api.log
+            exit 1
+          fi
+          jq -e '.status == "approved" and .reviewedAtUtc != null' /tmp/al-fares-leave-approved.json
+
+          duplicate_review_status="$(curl --silent --output /tmp/al-fares-leave-second-review.json --write-out '%{http_code}' -X POST \
+            -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
+            -d '{"decision":"rejected"}' \
+            "http://127.0.0.1:5087/api/leaves/requests/$leave_request_id/review")"
+          test "$duplicate_review_status" = "409"
+
+          TOMORROW="$(date -d "$TODAY +1 day" +%F)"
+          jq -n --arg employee "$employee_id" --arg type "$leave_type_id" --arg date "$TOMORROW" \
+            '{employeeId:$employee,leaveTypeId:$type,startsOn:$date,endsOn:$date,reason:"CI leave rejection test"}' \
+            > /tmp/al-fares-leave-rejection-request.json
+          rejection_request_status="$(curl --silent --output /tmp/al-fares-leave-rejection-created.json --write-out '%{http_code}' -X POST \
+            -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
+            --data @/tmp/al-fares-leave-rejection-request.json http://127.0.0.1:5087/api/leaves/requests)"
+          if [ "$rejection_request_status" != "201" ]; then
+            echo "Second leave request returned HTTP $rejection_request_status"
+            cat /tmp/al-fares-leave-rejection-created.json
+            cat /tmp/al-fares-api.log
+            exit 1
+          fi
+          rejection_request_id="$(jq -r '.id' /tmp/al-fares-leave-rejection-created.json)"
+          rejection_status="$(curl --silent --output /tmp/al-fares-leave-rejected.json --write-out '%{http_code}' -X POST \
+            -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
+            -d '{"decision":"rejected","notes":"CI rejection"}' \
+            "http://127.0.0.1:5087/api/leaves/requests/$rejection_request_id/review")"
+          if [ "$rejection_status" != "200" ]; then
+            echo "Leave rejection returned HTTP $rejection_status"
+            cat /tmp/al-fares-leave-rejected.json
+            cat /tmp/al-fares-api.log
+            exit 1
+          fi
+          jq -e '.status == "rejected" and .reviewedAtUtc != null' /tmp/al-fares-leave-rejected.json
+
+          curl --silent --show-error --fail -H "Authorization: Bearer $token" \
+            http://127.0.0.1:5087/api/leaves/requests > /tmp/al-fares-leave-requests.json
+          jq -e --arg approved "$leave_request_id" --arg rejected "$rejection_request_id" \
+            'any(.[]; .id == $approved and .status == "approved") and any(.[]; .id == $rejected and .status == "rejected")' \
+            /tmp/al-fares-leave-requests.json
+
           curl --silent --show-error --fail -H "Authorization: Bearer $token" \
             http://127.0.0.1:5087/api/employees > /tmp/al-fares-employees-after-create.json
           test "$(jq 'length' /tmp/al-fares-employees-after-create.json)" -eq 1
