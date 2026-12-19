@@ -113,9 +113,22 @@ public static class AttendanceEndpoints
                 targetDate = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, timeZone).DateTime);
             }
 
+            var employees = await db.Employees
+                .AsNoTracking()
+                .Where(item => item.CompanyId == companyId && item.Status == EmploymentStatus.Active)
+                .OrderBy(item => item.FullName)
+                .Select(item => new
+                {
+                    item.Id,
+                    item.EmployeeCode,
+                    item.FullName
+                })
+                .ToListAsync(cancellationToken);
+
+            var employeeIds = employees.Select(item => item.Id).ToArray();
             var sessions = await db.AttendanceSessions
                 .AsNoTracking()
-                .Where(item => item.Employee.CompanyId == companyId && item.WorkDate == targetDate)
+                .Where(item => employeeIds.Contains(item.EmployeeId) && item.WorkDate == targetDate)
                 .OrderBy(item => item.CheckInUtc)
                 .Select(item => new DailyAttendanceItem(
                     item.Id,
@@ -134,7 +147,28 @@ public static class AttendanceEndpoints
                     item.Breaks.Count(breakRecord => breakRecord.Status == BreakStatus.Completed)))
                 .ToListAsync(cancellationToken);
 
-            return Results.Ok(new DailyAttendanceResponse(targetDate, sessions));
+            var sessionByEmployee = sessions.ToDictionary(item => item.EmployeeId);
+            var rows = employees.Select(employee =>
+                sessionByEmployee.TryGetValue(employee.Id, out var session)
+                    ? session
+                    : new DailyAttendanceItem(
+                        null,
+                        employee.Id,
+                        employee.EmployeeCode,
+                        employee.FullName,
+                        targetDate,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        0,
+                        0))
+                .ToList();
+
+            return Results.Ok(new DailyAttendanceResponse(targetDate, rows));
         })
         .RequireAuthorization(policy => policy.RequireRole(AppRoles.Manager, AppRoles.Accountant, AppRoles.Supervisor))
         .WithName("GetDailyAttendance");
@@ -795,14 +829,14 @@ public static class AttendanceEndpoints
             record.Reason);
 
     public sealed record DailyAttendanceItem(
-        Guid Id,
+        Guid? Id,
         Guid EmployeeId,
         string EmployeeCode,
         string EmployeeName,
         DateOnly WorkDate,
         DateTimeOffset? CheckInUtc,
         DateTimeOffset? CheckOutUtc,
-        AttendanceStatus Status,
+        AttendanceStatus? Status,
         AttendanceSource? CheckInSource,
         AttendanceSource? CheckOutSource,
         TimeOnly? ScheduledStartLocal,
