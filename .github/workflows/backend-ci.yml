@@ -48,3 +48,95 @@ jobs:
         run: dotnet build backend/AlFares.Tests/AlFares.Tests.csproj --no-restore --configuration Release
       - name: Test
         run: dotnet test backend/AlFares.Tests/AlFares.Tests.csproj --no-build --configuration Release --logger "console;verbosity=normal"
+      - name: Smoke test authentication and employee API
+        env:
+          ConnectionStrings__DefaultConnection: Host=localhost;Port=5432;Database=alfare_hr;Username=alfare_app;Password=ci-only-password
+          Jwt__SigningKey: ci-only-signing-key-that-is-at-least-32-bytes-long
+          Jwt__Issuer: AlFares.HR
+          Jwt__Audience: AlFares.HR.Client
+          Bootstrap__ManagerUsername: ci_manager
+          Bootstrap__ManagerPassword: CI-Manager-Strong-Pass123!
+          Bootstrap__CompanyName: Al Fares CI
+        run: |
+          ASPNETCORE_URLS=http://127.0.0.1:5087 dotnet run --no-build --project backend/AlFares.Api/AlFares.Api.csproj --configuration Release > /tmp/al-fares-api.log 2>&1 &
+          api_pid=$!
+          cleanup() { kill "$api_pid" 2>/dev/null || true; }
+          trap cleanup EXIT
+
+          ready=false
+          for attempt in $(seq 1 30); do
+            if curl --silent --fail http://127.0.0.1:5087/health > /tmp/al-fares-health.json; then
+              ready=true
+              break
+            fi
+            if ! kill -0 "$api_pid" 2>/dev/null; then
+              cat /tmp/al-fares-api.log
+              exit 1
+            fi
+            sleep 2
+          done
+          if [ "$ready" != "true" ]; then
+            cat /tmp/al-fares-api.log
+            exit 1
+          fi
+
+          curl --silent --show-error --fail http://127.0.0.1:5087/health/database
+
+          curl --silent --show-error --fail \
+            -H "Content-Type: application/json" \
+            -d '{"username":"ci_manager","password":"CI-Manager-Strong-Pass123!"}' \
+            http://127.0.0.1:5087/api/auth/login > /tmp/al-fares-login.json
+
+          token="$(jq -r '.accessToken' /tmp/al-fares-login.json)"
+          test -n "$token" && test "$token" != "null"
+          jq -e '.user.roles | index("Manager") != null' /tmp/al-fares-login.json
+
+          employee_list_status="$(curl --silent --output /tmp/al-fares-employees.json --write-out '%{http_code}' \
+            -H "Authorization: Bearer $token" http://127.0.0.1:5087/api/employees)"
+          test "$employee_list_status" = "200"
+          test "$(jq 'length' /tmp/al-fares-employees.json)" -eq 0
+
+          cat > /tmp/al-fares-create-employee.json <<'JSON'
+          {
+            "employeeCode": "CI-EMP-001",
+            "fullName": "عامل اختبار التكامل",
+            "phoneNumber": null,
+            "hireDate": "2026-12-19",
+            "effectiveFrom": "2026-12-19",
+            "wageType": "monthly",
+            "monthlySalary": 5000,
+            "dailyRate": null,
+            "hourlyRate": null,
+            "monthlyDayDivisor": 26,
+            "dailyHours": 8,
+            "lateDeductionMode": "recordOnly",
+            "lateDeductionRate": null,
+            "graceMinutes": 0,
+            "absenceDeductionMode": "recordOnly",
+            "absenceDeductionRate": null,
+            "overtimeMode": "unpaid",
+            "overtimeRate": null,
+            "overtimeMultiplier": null,
+            "lunchIsPaid": false,
+            "personalPermissionIsPaid": false,
+            "requiresOvertimeApproval": true
+          }
+          JSON
+
+          create_status="$(curl --silent --output /tmp/al-fares-created.json --write-out '%{http_code}' \
+            -X POST -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
+            --data @/tmp/al-fares-create-employee.json http://127.0.0.1:5087/api/employees)"
+          if [ "$create_status" != "201" ]; then
+            cat /tmp/al-fares-created.json
+            cat /tmp/al-fares-api.log
+            exit 1
+          fi
+
+          employee_id="$(jq -r '.id' /tmp/al-fares-created.json)"
+          curl --silent --show-error --fail -H "Authorization: Bearer $token" \
+            "http://127.0.0.1:5087/api/employees/$employee_id" > /tmp/al-fares-employee-details.json
+          jq -e '.employeeCode == "CI-EMP-001" and .salaryRules[0].monthlySalary == 5000' /tmp/al-fares-employee-details.json
+
+          curl --silent --show-error --fail -H "Authorization: Bearer $token" \
+            http://127.0.0.1:5087/api/employees > /tmp/al-fares-employees-after-create.json
+          test "$(jq 'length' /tmp/al-fares-employees-after-create.json)" -eq 1
