@@ -59,6 +59,8 @@ builder.Services.AddIdentityCore<AppUser>(options =>
 .AddEntityFrameworkStores<AlFaresDbContext>()
 .AddSignInManager();
 
+builder.Services.AddScoped<IPasswordHasher<EmployeeAttendancePin>, PasswordHasher<EmployeeAttendancePin>>();
+
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     .AddJwtBearer(options =>
     {
@@ -167,6 +169,9 @@ app.MapPost("/api/auth/login", async (
         new("name", user.UserName ?? string.Empty),
         new("company_id", user.CompanyId.ToString())
     };
+    if (user.EmployeeId is { } employeeId)
+        claims.Add(new Claim("employee_id", employeeId.ToString()));
+
     claims.AddRange(roles.Select(role => new Claim("role", role)));
 
     var token = new JwtSecurityToken(
@@ -217,6 +222,7 @@ app.MapGet("/api/auth/me", async (
 .WithTags("Authentication");
 
 app.MapEmployeeEndpoints();
+app.MapAttendanceEndpoints();
 
 if (databaseConfigured)
     await BootstrapIdentityAsync(app.Services, app.Configuration);
