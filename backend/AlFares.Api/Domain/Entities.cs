@@ -3,6 +3,7 @@ namespace AlFares.Api.Domain;
 public enum EmploymentStatus { Active = 1, Suspended = 2, Terminated = 3 }
 public enum WageType { Monthly = 1, Daily = 2, Hourly = 3 }
 public enum LateDeductionMode { RecordOnly = 1, PerMinute = 2, PerHour = 3, FixedAmount = 4 }
+public enum AbsenceDeductionMode { RecordOnly = 1, PerScheduledDay = 2, FixedAmount = 3 }
 public enum OvertimeMode { Unpaid = 1, StandardHourly = 2, Multiplier = 3, FixedAmount = 4 }
 public enum AttendanceStatus { Present = 1, Late = 2, Absent = 3, Leave = 4, Holiday = 5, RestDay = 6, Incomplete = 7 }
 public enum AttendanceSource { EmployeeAccount = 1, SharedDevicePin = 2, Supervisor = 3, Administrator = 4 }
@@ -58,6 +59,8 @@ public sealed class EmployeeSalaryRule
     public LateDeductionMode LateDeductionMode { get; set; } = LateDeductionMode.RecordOnly;
     public decimal? LateDeductionRate { get; set; }
     public int GraceMinutes { get; set; }
+    public AbsenceDeductionMode AbsenceDeductionMode { get; set; } = AbsenceDeductionMode.RecordOnly;
+    public decimal? AbsenceDeductionRate { get; set; }
     public OvertimeMode OvertimeMode { get; set; } = OvertimeMode.Unpaid;
     public decimal? OvertimeRate { get; set; }
     public decimal? OvertimeMultiplier { get; set; }
