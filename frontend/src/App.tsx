@@ -12,6 +12,7 @@ import EmployeeSchedulesPage from "./EmployeeSchedulesPage";
 import LeaveManagementPage from "./LeaveManagementPage";
 import OvertimePage from "./OvertimePage";
 import FinancePage from "./FinancePage";
+import PayrollPage from "./PayrollPage";
 import LoginPage from "./LoginPage";
 import { LoginResponse } from "./api";
 
@@ -148,8 +149,10 @@ export default function App() {
   const [query, setQuery] = useState("");
   const canViewStaffOperations = session?.user.roles.some(role => ["Manager", "Accountant", "Supervisor"].includes(role)) ?? false;
   const canViewFinance = session?.user.roles.some(role => ["Manager", "Accountant"].includes(role)) ?? false;
+  const canViewPayroll = session?.user.roles.some(role => ["Manager", "Accountant"].includes(role)) ?? false;
   const visibleNavigation = navigation.filter(item => {
     if (item.id === "finance") return canViewFinance;
+    if (item.id === "payroll") return canViewPayroll;
     return !["employeeSchedules", "leaves", "overtime"].includes(item.id) || canViewStaffOperations;
   });
   const current = visibleNavigation.find((item) => item.id === active) ?? navigation[0];
@@ -158,7 +161,7 @@ export default function App() {
     return ["الرئيسية", "إدارة الموارد البشرية", "الحسابات", "الإدارة"].map((group) => ({
       group, items: filtered.filter((item) => item.group === group)
     })).filter((group) => group.items.length);
-  }, [query, canViewStaffOperations, canViewFinance]);
+  }, [query, canViewStaffOperations, canViewFinance, canViewPayroll]);
 
   if (!session) {
     return <LoginPage onLogin={(value) => { setSession(value); setActive("overview"); }} />;
@@ -219,6 +222,13 @@ export default function App() {
           {active === "employeeSchedules" && <EmployeeSchedulesPage token={session.accessToken} canManage={canManageEmployees} />}
           {active === "leaves" && <LeaveManagementPage token={session.accessToken} canCreate={canManageEmployees || session.user.roles.includes("Supervisor")} canReview={canManageEmployees} />}
           {active === "overtime" && <OvertimePage token={session.accessToken} canCreate={canManageEmployees || session.user.roles.includes("Supervisor")} canReview={canManageEmployees} />}
+          {active === "payroll" && <PayrollPage
+            token={session.accessToken}
+            canCreatePeriod={canManageEmployees}
+            canCalculate={canViewPayroll}
+            canApprove={canManageEmployees}
+            canRecordPayments={canViewPayroll}
+          />}
           {active === "finance" && <FinancePage token={session.accessToken} canCreate={canManageEmployees || session.user.roles.includes("Accountant")} canReview={canManageEmployees} />}
           {active === "attendance" && <AttendancePage
             token={session.accessToken}
@@ -228,7 +238,7 @@ export default function App() {
             token={session.accessToken}
             canManage={session.user.roles.includes("Manager")}
           />}
-          {!["overview", "employees", "employeeSchedules", "leaves", "overtime", "finance", "attendance", "settings"].includes(active) && <SectionPlaceholder section={current.id} />}
+          {!["overview", "employees", "employeeSchedules", "leaves", "overtime", "payroll", "finance", "attendance", "settings"].includes(active) && <SectionPlaceholder section={current.id} />}
           <footer className="footer"><span>© {new Date().getFullYear()} شركة الفارس</span><span>نظام إدارة العاملين والمرتبات <b>•</b> الإصدار التأسيسي</span></footer>
         </div>
       </main>

@@ -63,3 +63,61 @@
 @media(max-width:960px){.finance-ledger-summary{grid-template-columns:repeat(2,minmax(0,1fr))}.finance-create-form{grid-template-columns:repeat(2,minmax(0,1fr))}.finance-description-field,.finance-submit-row{grid-column:span 2}.finance-ledger-toolbar{align-items:flex-start;flex-direction:column}.finance-filters{width:100%}}
 @media(max-width:760px){.finance-ledger-intro{align-items:flex-start}.finance-ledger-intro h2{font-size:19px}.finance-submit-row{align-items:flex-start;flex-direction:column}.finance-submit-row .primary-button{width:100%}.finance-filters select{flex:1;max-width:none}.finance-filters label{flex:1;min-width:0}.finance-filters input{width:100%;min-width:0}}
 @media(max-width:420px){.finance-ledger-intro{flex-direction:column}.finance-ledger-intro>.secondary-button{width:100%}.finance-ledger-summary{grid-template-columns:1fr}.finance-create-form{grid-template-columns:1fr}.finance-create-form .form-field,.finance-description-field,.finance-submit-row{grid-column:auto}.finance-filters{display:grid;grid-template-columns:1fr 1fr}.finance-filters select{grid-column:1/-1;width:100%}.finance-filters label{min-width:0}.finance-filters input{font-size:9px}}
+
+
+/* Payroll periods, employee statements and partial disbursements */
+.payroll-intro{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:18px}
+.payroll-intro h2{font-size:23px;color:var(--navy);margin:0 0 5px}
+.payroll-create-panel{margin-bottom:17px}
+.payroll-create-form{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;align-items:end;gap:13px;padding:18px 20px}
+.payroll-create-form .form-field input{width:100%;height:39px;border:1px solid #e9e3d9;border-radius:8px;background:#fffdfa;color:#293b42;padding:0 10px;outline:0;font-size:11px}
+.payroll-create-form .form-field input:focus{border-color:#c99a2e;box-shadow:0 0 0 3px #c99a2e1c}
+.payroll-periods-panel,.payroll-items-panel,.payroll-detail-breakdown{padding:0;overflow:hidden;margin-bottom:17px}
+.payroll-period-table{min-width:850px}
+.payroll-items-table{min-width:1120px}
+.payroll-selected-row td{background:#fbf7ec}
+.payroll-select-button{border:1px solid #e4d7b8;background:#fbf6e9;color:#8c6b2a;padding:6px 10px;border-radius:7px;font-size:10px;font-weight:700;white-space:nowrap}
+.payroll-status{white-space:nowrap}
+.payroll-status.draft{background:#f1eee8;color:#746d5e}
+.payroll-status.calculated,.payroll-status.reviewed{background:#e9f0f4;color:#38637a}
+.payroll-status.approved{background:#eaf4ed;color:#397454}
+.payroll-status.partiallyPaid{background:#f8f0df;color:#987127}
+.payroll-status.paid{background:#e7f2ed;color:#2f7251}
+.payroll-status.cancelled{background:#f6e8e5;color:#9c5048}
+.payroll-details-heading{display:flex;align-items:center;justify-content:space-between;gap:16px;margin:24px 0 14px}
+.payroll-details-heading h3{font-size:19px;color:var(--navy);margin:0 0 7px}
+.payroll-period-actions{display:flex;align-items:center;gap:9px}
+.payroll-payment-enabled{display:inline-flex;align-items:center;gap:7px;color:#397454;background:#eaf4ed;border-radius:8px;padding:9px 12px;font-size:10px;font-weight:700}
+.payroll-summary{margin-bottom:17px}
+.payroll-balance-due{color:#a14d42;font-weight:800;white-space:nowrap}
+.payroll-balance-settled{color:#397454;font-weight:700;white-space:nowrap}
+.payroll-pay-button{display:inline-flex;align-items:center;gap:6px;border:1px solid #d6e6db;background:#edf6f0;color:#33734f;padding:7px 9px;border-radius:7px;font-size:10px;font-weight:700;white-space:nowrap}
+.payroll-breakdown-list{padding:0 18px 15px}
+.payroll-breakdown-item{border-bottom:1px solid var(--line)}
+.payroll-breakdown-item:last-child{border-bottom:0}
+.payroll-breakdown-item summary{display:flex;align-items:center;justify-content:space-between;gap:12px;cursor:pointer;list-style:none;padding:14px 3px;color:#40545e;font-size:11px}
+.payroll-breakdown-item summary::-webkit-details-marker{display:none}
+.payroll-breakdown-item summary>span:first-child{display:flex;flex-direction:column;gap:3px}
+.payroll-breakdown-item summary>span:first-child strong{color:var(--navy);font-size:11px}
+.payroll-breakdown-item summary small{font-size:9px;color:#929a9b}
+.payroll-breakdown-item summary>span:last-child{display:flex;align-items:center;gap:7px;font-weight:800;white-space:nowrap}
+.payroll-breakdown-item[open] summary>span:last-child svg{transform:rotate(180deg)}
+.payroll-breakdown-content{display:grid;grid-template-columns:1fr 1fr;gap:20px;padding:5px 3px 16px}
+.payroll-breakdown-content h4{font-size:11px;color:var(--navy);margin:0 0 9px}
+.payroll-line-list{list-style:none;padding:0;margin:0;display:flex;flex-direction:column;gap:7px}
+.payroll-line-list li{display:flex;align-items:center;justify-content:space-between;gap:12px;border:1px solid #f0ebe2;border-radius:8px;padding:8px 10px;background:#fffdfa}
+.payroll-line-list li>span{display:flex;flex-direction:column;gap:2px;min-width:0}
+.payroll-line-list strong{font-size:10px;color:#42535b}
+.payroll-line-list small{font-size:9px;color:#929a9b;line-height:1.5}
+.payroll-line-list b{font-size:10px;white-space:nowrap}
+.payroll-line-add{color:#397454}
+.payroll-line-subtract{color:#a14d42}
+.payroll-payment-modal{width:min(100%,540px)}
+.payroll-payment-employee{display:flex;flex-direction:column;gap:3px;background:#fbf7ee;border:1px solid #eee3cc;border-radius:9px;padding:12px 14px}
+.payroll-payment-employee strong{font-size:13px;color:var(--navy)}
+.payroll-payment-employee span,.payroll-payment-employee small{font-size:10px;color:#788489}
+.payroll-payment-employee small{margin-top:4px;color:#397454;font-weight:700}
+.payroll-payment-note{margin:6px 0 0;color:#879092;font-size:10px;line-height:1.8}
+@media(max-width:960px){.payroll-summary{grid-template-columns:repeat(2,minmax(0,1fr))}.payroll-ledger-toolbar{align-items:flex-start;flex-direction:column}}
+@media(max-width:760px){.payroll-intro{align-items:flex-start}.payroll-intro h2{font-size:19px}.payroll-create-form{grid-template-columns:repeat(2,minmax(0,1fr))}.payroll-create-form>.primary-button{grid-column:1/-1}.payroll-details-heading{align-items:flex-start;flex-direction:column}.payroll-period-actions{width:100%}.payroll-period-actions>.primary-button{width:100%}.payroll-breakdown-content{grid-template-columns:1fr}}
+@media(max-width:420px){.payroll-intro{flex-direction:column}.payroll-intro>.secondary-button{width:100%}.payroll-create-form{grid-template-columns:1fr}.payroll-create-form>.primary-button{grid-column:auto}.payroll-summary{grid-template-columns:1fr}.payroll-period-actions{flex-direction:column;align-items:stretch}.payroll-breakdown-list{padding-left:12px;padding-right:12px}}

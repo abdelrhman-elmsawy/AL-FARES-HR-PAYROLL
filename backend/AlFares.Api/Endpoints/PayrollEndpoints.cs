@@ -61,6 +61,9 @@ public static class PayrollEndpoints
                     .ThenInclude(item => item.Employee)
                 .Include(item => item.Items)
                     .ThenInclude(item => item.Lines)
+                .Include(item => item.Items)
+                    .ThenInclude(item => item.PaymentAllocations)
+                        .ThenInclude(allocation => allocation.EmployeePayment)
                 .FirstOrDefaultAsync(item => item.Id == periodId && item.CompanyId == companyId,
                     cancellationToken);
 
@@ -84,6 +87,15 @@ public static class PayrollEndpoints
                         .Select(line => new PayrollLineDetails(
                             line.Id, line.Type, line.Direction, line.Amount,
                             line.Description, line.SourceReference))
+                        .ToArray(),
+                    item.PaymentAllocations
+                        .OrderBy(allocation => allocation.EmployeePayment.PaidAtUtc)
+                        .Select(allocation => new PayrollPaymentDetails(
+                            allocation.EmployeePayment.Id,
+                            allocation.Amount,
+                            allocation.EmployeePayment.PaidAtUtc,
+                            allocation.EmployeePayment.PaymentMethod,
+                            allocation.EmployeePayment.ReferenceNumber))
                         .ToArray()))
                 .ToArray();
 
@@ -479,6 +491,198 @@ public static class PayrollEndpoints
         .RequireAuthorization(policy => policy.RequireRole(AppRoles.Manager))
         .WithName("ApprovePayrollPeriod");
 
+        group.MapGet("/{periodId:guid}/items/{payrollItemId:guid}/payments/{paymentId:guid}", async (
+            Guid periodId,
+            Guid payrollItemId,
+            Guid paymentId,
+            ClaimsPrincipal principal,
+            AlFaresDbContext db,
+            CancellationToken cancellationToken) =>
+        {
+            if (!TryCompany(principal, out var companyId))
+                return Results.Unauthorized();
+
+            var payment = await db.PaymentAllocations.AsNoTracking()
+                .Where(allocation => allocation.EmployeePaymentId == paymentId
+                    && allocation.PayrollItemId == payrollItemId
+                    && allocation.PayrollItem.PayrollPeriodId == periodId
+                    && allocation.PayrollItem.PayrollPeriod.CompanyId == companyId)
+                .Select(allocation => new PayrollPaymentDetails(
+                    allocation.EmployeePayment.Id,
+                    allocation.Amount,
+                    allocation.EmployeePayment.PaidAtUtc,
+                    allocation.EmployeePayment.PaymentMethod,
+                    allocation.EmployeePayment.ReferenceNumber))
+                .FirstOrDefaultAsync(cancellationToken);
+
+            return payment is null ? Results.NotFound() : Results.Ok(payment);
+        })
+        .RequireAuthorization(policy => policy.RequireRole(AppRoles.Manager, AppRoles.Accountant))
+        .WithName("GetPayrollPayment");
+
+        group.MapPost("/{periodId:guid}/items/{payrollItemId:guid}/payments", async (
+            Guid periodId,
+            Guid payrollItemId,
+            RecordPayrollPaymentRequest request,
+            ClaimsPrincipal principal,
+            AlFaresDbContext db,
+            CancellationToken cancellationToken) =>
+        {
+            if (!TryCompany(principal, out var companyId)
+                || !TryActor(principal, out var actorId))
+                return Results.Unauthorized();
+
+            var amount = decimal.Round(request.Amount, 2, MidpointRounding.AwayFromZero);
+            if (amount <= 0 || amount > 100000000m)
+                return Results.ValidationProblem(new Dictionary<string, string[]>
+                {
+                    ["amount"] = ["قيمة الدفعة يجب أن تكون أكبر من صفر ولا تتجاوز 100 مليون جنيه."]
+                });
+
+            var methodInput = request.PaymentMethod?.Trim();
+            var paymentMethods = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["cash"] = "Cash",
+                ["bankTransfer"] = "Bank transfer",
+                ["mobileWallet"] = "Mobile wallet",
+                ["cheque"] = "Cheque",
+                ["other"] = "Other"
+            };
+            if (string.IsNullOrWhiteSpace(methodInput)
+                || !paymentMethods.TryGetValue(methodInput, out var paymentMethod))
+                return Results.ValidationProblem(new Dictionary<string, string[]>
+                {
+                    ["paymentMethod"] = ["طريقة الدفع غير صحيحة."]
+                });
+
+            var referenceNumber = string.IsNullOrWhiteSpace(request.ReferenceNumber)
+                ? null
+                : request.ReferenceNumber.Trim();
+            if (referenceNumber?.Length > 100)
+                return Results.ValidationProblem(new Dictionary<string, string[]>
+                {
+                    ["referenceNumber"] = ["رقم المرجع لا يزيد عن 100 حرف."]
+                });
+
+            await using var transaction = await db.Database.BeginTransactionAsync(
+                IsolationLevel.Serializable, cancellationToken);
+
+            var period = await db.PayrollPeriods
+                .Include(item => item.Items)
+                .FirstOrDefaultAsync(item => item.Id == periodId && item.CompanyId == companyId,
+                    cancellationToken);
+            if (period is null)
+                return Results.NotFound();
+
+            if (period.Status is not (PayrollStatus.Approved or PayrollStatus.PartiallyPaid))
+                return Results.Conflict(new { message = "لا يمكن تسجيل دفعة إلا لفترة رواتب معتمدة." });
+
+            var payrollItem = period.Items.FirstOrDefault(item => item.Id == payrollItemId);
+            if (payrollItem is null)
+                return Results.NotFound();
+
+            var outstandingBalance = decimal.Round(
+                payrollItem.NetPayable - payrollItem.PaidAmount, 2, MidpointRounding.AwayFromZero);
+            if (outstandingBalance <= 0)
+                return Results.Conflict(new { message = "لا يوجد رصيد مستحق للصرف لهذا العامل." });
+
+            if (amount > outstandingBalance)
+                return Results.Conflict(new
+                {
+                    message = "قيمة الدفعة تتجاوز الرصيد المستحق.",
+                    balanceDue = outstandingBalance
+                });
+
+            var previousBalance = outstandingBalance;
+            PayrollPaymentService.Apply(payrollItem, amount);
+
+            var paidAtUtc = DateTimeOffset.UtcNow;
+            var payment = new EmployeePayment
+            {
+                Id = Guid.NewGuid(),
+                EmployeeId = payrollItem.EmployeeId,
+                RecordedByUserId = actorId,
+                Amount = amount,
+                PaidAtUtc = paidAtUtc,
+                PaymentMethod = paymentMethod,
+                ReferenceNumber = referenceNumber
+            };
+            var allocation = new PaymentAllocation
+            {
+                Id = Guid.NewGuid(),
+                EmployeePaymentId = payment.Id,
+                EmployeePayment = payment,
+                PayrollItemId = payrollItem.Id,
+                PayrollItem = payrollItem,
+                Amount = amount
+            };
+            payment.Allocations.Add(allocation);
+            db.EmployeePayments.Add(payment);
+
+            var previousStatus = period.Status;
+            period.Status = period.Items.All(item => item.BalanceDue <= 0)
+                ? PayrollStatus.Paid
+                : PayrollStatus.PartiallyPaid;
+
+            db.AuditLogs.Add(new AuditLog
+            {
+                Id = Guid.NewGuid(),
+                ActorUserId = actorId,
+                EntityName = "EmployeePayment",
+                EntityId = payment.Id.ToString(),
+                Action = "Recorded",
+                Reason = referenceNumber,
+                BeforeJson = JsonSerializer.Serialize(new
+                {
+                    payrollPeriodId = period.Id,
+                    payrollItemId = payrollItem.Id,
+                    balanceDue = previousBalance,
+                    status = previousStatus
+                }),
+                AfterJson = JsonSerializer.Serialize(new
+                {
+                    payment.Amount,
+                    payment.PaymentMethod,
+                    payment.ReferenceNumber,
+                    payment.PaidAtUtc,
+                    balanceDue = payrollItem.BalanceDue,
+                    period.Status
+                })
+            });
+
+            try
+            {
+                await db.SaveChangesAsync(cancellationToken);
+                await transaction.CommitAsync(cancellationToken);
+            }
+            catch (DbUpdateException exception) when (
+                exception.InnerException is PostgresException { SqlState: "40001" })
+            {
+                await transaction.RollbackAsync(cancellationToken);
+                return Results.Conflict(new { message = "تم تسجيل دفعة أخرى بالتزامن؛ حدّث الرصيد وحاول مرة أخرى." });
+            }
+            catch (PostgresException exception) when (exception.SqlState == "40001")
+            {
+                await transaction.RollbackAsync(cancellationToken);
+                return Results.Conflict(new { message = "تم تسجيل دفعة أخرى بالتزامن؛ حدّث الرصيد وحاول مرة أخرى." });
+            }
+
+            return Results.Created(
+                $"/api/payroll/periods/{period.Id}/items/{payrollItem.Id}/payments/{payment.Id}",
+                new PayrollPaymentRecorded(
+                    payment.Id,
+                    payrollItem.Id,
+                    payment.Amount,
+                    payment.PaidAtUtc,
+                    payment.PaymentMethod,
+                    payment.ReferenceNumber,
+                    payrollItem.PaidAmount,
+                    payrollItem.BalanceDue,
+                    period.Status));
+        })
+        .RequireAuthorization(policy => policy.RequireRole(AppRoles.Manager, AppRoles.Accountant))
+        .WithName("RecordPayrollPayment");
+
         return endpoints;
     }
 
@@ -582,11 +786,24 @@ public sealed record PayrollItemDetails(
     Guid Id, Guid EmployeeId, string EmployeeCode, string EmployeeName,
     decimal GrossEarnings, decimal TotalDeductions, decimal NetPayable,
     decimal PaidAmount, decimal BalanceDue, string PolicySnapshotJson,
-    IReadOnlyList<PayrollLineDetails> Lines);
+    IReadOnlyList<PayrollLineDetails> Lines,
+    IReadOnlyList<PayrollPaymentDetails> Payments);
 
 public sealed record PayrollLineDetails(
     Guid Id, PayrollLineType Type, TransactionDirection Direction,
     decimal Amount, string Description, string? SourceReference);
+
+public sealed record PayrollPaymentDetails(
+    Guid Id, decimal Amount, DateTimeOffset PaidAtUtc,
+    string PaymentMethod, string? ReferenceNumber);
+
+public sealed record RecordPayrollPaymentRequest(
+    decimal Amount, string? PaymentMethod, string? ReferenceNumber);
+
+public sealed record PayrollPaymentRecorded(
+    Guid Id, Guid PayrollItemId, decimal Amount, DateTimeOffset PaidAtUtc,
+    string PaymentMethod, string? ReferenceNumber,
+    decimal TotalPaidAmount, decimal BalanceDue, PayrollStatus PeriodStatus);
 
 public sealed record PayrollCalculationSummary(
     Guid PayrollPeriodId, PayrollStatus Status, int EmployeeCount,

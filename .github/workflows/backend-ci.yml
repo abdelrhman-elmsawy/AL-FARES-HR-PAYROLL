@@ -406,3 +406,60 @@ jobs:
             exit 1
           fi
           jq -e '.status == "approved" and .approvedAtUtc != null' /tmp/al-fares-payroll-approved.json
+
+          payroll_item_id="$(jq -r '.items[0].id' /tmp/al-fares-payroll-details.json)"
+          initial_payroll_balance="$(jq -r '.items[0].balanceDue' /tmp/al-fares-payroll-details.json)"
+          test -n "$payroll_item_id" && test "$payroll_item_id" != "null"
+          jq -e --argjson balance "$initial_payroll_balance" '$balance > 10' /tmp/al-fares-payroll-details.json
+
+          first_payment_status="$(curl --silent --output /tmp/al-fares-payroll-payment-one.json --write-out '%{http_code}' -X POST \
+            -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
+            -d '{"amount":10,"paymentMethod":"cash","referenceNumber":"CI-PAY-001"}' \
+            "http://127.0.0.1:5087/api/payroll/periods/$payroll_period_id/items/$payroll_item_id/payments")"
+          if [ "$first_payment_status" != "201" ]; then
+            echo "Partial payroll payment returned HTTP $first_payment_status"
+            cat /tmp/al-fares-payroll-payment-one.json
+            cat /tmp/al-fares-api.log
+            exit 1
+          fi
+          jq -e '.amount == 10 and .totalPaidAmount == 10 and .periodStatus == "partiallyPaid"' \
+            /tmp/al-fares-payroll-payment-one.json
+
+          payroll_payment_id="$(jq -r '.id' /tmp/al-fares-payroll-payment-one.json)"
+          curl --silent --show-error --fail -H "Authorization: Bearer $token" \
+            "http://127.0.0.1:5087/api/payroll/periods/$payroll_period_id/items/$payroll_item_id/payments/$payroll_payment_id" \
+            > /tmp/al-fares-payroll-payment-details.json
+          jq -e '.id == $paymentId and .amount == 10' --arg paymentId "$payroll_payment_id" \
+            /tmp/al-fares-payroll-payment-details.json
+
+          overpayment_status="$(curl --silent --output /tmp/al-fares-payroll-overpayment.json --write-out '%{http_code}' -X POST \
+            -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
+            -d '{"amount":100000000,"paymentMethod":"cash"}' \
+            "http://127.0.0.1:5087/api/payroll/periods/$payroll_period_id/items/$payroll_item_id/payments")"
+          test "$overpayment_status" = "409"
+
+          curl --silent --show-error --fail -H "Authorization: Bearer $token" \
+            "http://127.0.0.1:5087/api/payroll/periods/$payroll_period_id" \
+            > /tmp/al-fares-payroll-after-first-payment.json
+          remaining_payroll_balance="$(jq -r '.items[0].balanceDue' /tmp/al-fares-payroll-after-first-payment.json)"
+          jq -e --argjson balance "$remaining_payroll_balance" '$balance > 0' \
+            /tmp/al-fares-payroll-after-first-payment.json
+
+          second_payment_status="$(curl --silent --output /tmp/al-fares-payroll-payment-two.json --write-out '%{http_code}' -X POST \
+            -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
+            -d "{\"amount\":$remaining_payroll_balance,\"paymentMethod\":\"bankTransfer\",\"referenceNumber\":\"CI-PAY-002\"}" \
+            "http://127.0.0.1:5087/api/payroll/periods/$payroll_period_id/items/$payroll_item_id/payments")"
+          if [ "$second_payment_status" != "201" ]; then
+            echo "Final payroll payment returned HTTP $second_payment_status"
+            cat /tmp/al-fares-payroll-payment-two.json
+            cat /tmp/al-fares-api.log
+            exit 1
+          fi
+          jq -e '.balanceDue == 0 and .periodStatus == "paid"' /tmp/al-fares-payroll-payment-two.json
+
+          curl --silent --show-error --fail -H "Authorization: Bearer $token" \
+            "http://127.0.0.1:5087/api/payroll/periods/$payroll_period_id" \
+            > /tmp/al-fares-payroll-after-final-payment.json
+          jq -e '.status == "paid" and (.items[0].payments | length == 2) and
+            .items[0].paidAmount == .items[0].netPayable and .items[0].balanceDue == 0' \
+            /tmp/al-fares-payroll-after-final-payment.json
