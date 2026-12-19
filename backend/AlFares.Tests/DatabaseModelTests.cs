@@ -21,6 +21,13 @@ public sealed class DatabaseModelTests
         Assert.Equal("attendance_sessions", model.FindEntityType(typeof(AttendanceSession))?.GetTableName());
         Assert.Equal("payroll_items", model.FindEntityType(typeof(PayrollItem))?.GetTableName());
 
+        var attendanceEntity = model.FindEntityType(typeof(AttendanceSession));
+        Assert.NotNull(attendanceEntity);
+        var openSessionIndex = Assert.Single(attendanceEntity!.GetIndexes()
+            .Where(index => index.Properties.Any(property => property.Name == nameof(AttendanceSession.EmployeeId))
+                && index.IsUnique));
+        Assert.Equal("\"CheckOutUtc\" IS NULL", openSessionIndex.GetFilter());
+
         var transactionEntity = model.FindEntityType(typeof(FinancialTransaction));
         Assert.NotNull(transactionEntity);
         var idempotencyIndex = Assert.Single(transactionEntity!.GetIndexes()
