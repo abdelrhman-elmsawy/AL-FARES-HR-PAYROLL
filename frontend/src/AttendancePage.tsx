@@ -29,7 +29,8 @@ function formatTime(value: string | null) {
 }
 
 function statusText(status: DailyAttendanceItem["status"]) {
-  const labels: Record<DailyAttendanceItem["status"], string> = {
+  if (status === null) return "لم يسجل الحضور";
+  const labels: Record<Exclude<DailyAttendanceItem["status"], null>, string> = {
     present: "حاضر",
     late: "متأخر",
     absent: "غائب",
@@ -92,9 +93,9 @@ export default function AttendancePage({ token, canRecord }: AttendancePageProps
       value.toLocaleLowerCase("ar").includes(search.trim().toLocaleLowerCase("ar"))
     )
   );
-  const presentCount = sessions.filter(item => item.status === "present" || item.status === "late").length;
+  const presentCount = sessions.filter(item => item.checkInUtc !== null).length;
   const lateCount = sessions.filter(item => item.status === "late").length;
-  const openCount = sessions.filter(item => !item.checkOutUtc).length;
+  const openCount = sessions.filter(item => item.checkInUtc !== null && item.checkOutUtc === null).length;
   const isToday = date === getCairoDate();
 
   return (
@@ -130,8 +131,8 @@ export default function AttendancePage({ token, canRecord }: AttendancePageProps
         ) : filtered.length === 0 ? (
           <div className="employees-empty">
             <div className="employees-empty-icon"><Clock3 size={26} /></div>
-            <strong>{sessions.length === 0 ? "لا توجد سجلات حضور في هذا اليوم" : "لا توجد نتائج مطابقة"}</strong>
-            <p>{sessions.length === 0 ? "ستظهر هنا حركات الحضور الفعلية بعد تسجيل العمال دخولهم." : "جرّب البحث باسم أو كود مختلف."}</p>
+            <strong>{sessions.length === 0 ? "لا يوجد عاملون مسجلون في هذا اليوم" : "لا توجد نتائج مطابقة"}</strong>
+            <p>{sessions.length === 0 ? "أضف العاملين للنظام أولاً، ثم ستتم متابعة حضورهم هنا." : "جرّب البحث باسم أو كود مختلف."}</p>
           </div>
         ) : (
           <div className="table-wrap">
@@ -139,18 +140,19 @@ export default function AttendancePage({ token, canRecord }: AttendancePageProps
               <thead><tr><th>العامل</th><th>الحضور</th><th>الانصراف</th><th>بداية الدوام</th><th>الحالة</th><th>فترات الخروج</th>{canRecord && <th>الإجراء</th>}</tr></thead>
               <tbody>
                 {filtered.map(item => (
-                  <tr key={item.id}>
+                  <tr key={item.employeeId}>
                     <td><div className="employee-name"><span><Users size={15} /></span><div><strong>{item.employeeName}</strong><small>{item.employeeCode}</small></div></div></td>
                     <td><strong className="time-cell">{formatTime(item.checkInUtc)}</strong></td>
                     <td><strong className="time-cell">{formatTime(item.checkOutUtc)}</strong></td>
                     <td>{item.scheduledStartLocal?.slice(0, 5) ?? "—"}</td>
-                    <td><span className={`attendance-status ${item.status}`}>{statusText(item.status)}</span></td>
+                    <td><span className={`attendance-status ${item.status ?? "notRecorded"}`}>{statusText(item.status)}</span></td>
                     <td><span className="break-count">{item.completedBreakCount} مكتمل</span>{item.openBreakCount > 0 && <span className="break-open"> · خروج مفتوح</span>}</td>
                     {canRecord && <td>
                       {!isToday ? <span className="muted-action">سجل تاريخي</span> :
                         item.checkOutUtc ? <span className="muted-action">تم الانصراف</span> :
-                          <button className="attendance-action" type="button" disabled={actionEmployee === item.employeeId} onClick={() => void record(item.employeeId, "check-out")}>
-                            <LogOut size={14} /> {actionEmployee === item.employeeId ? "جارٍ..." : "تسجيل انصراف"}
+                          <button className="attendance-action" type="button" disabled={actionEmployee === item.employeeId} onClick={() => void record(item.employeeId, item.checkInUtc ? "check-out" : "check-in")}>
+                            {item.checkInUtc ? <LogOut size={14} /> : <LogIn size={14} />}
+                            {actionEmployee === item.employeeId ? "جارٍ..." : item.checkInUtc ? "تسجيل انصراف" : "تسجيل حضور"}
                           </button>}
                     </td>}
                   </tr>
