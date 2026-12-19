@@ -79,6 +79,110 @@ public static class AttendanceEndpoints
             .WithTags("Attendance")
             .RequireAuthorization();
 
+        attendance.MapGet("/daily", async (
+            DateOnly? workDate,
+            ClaimsPrincipal principal,
+            AlFaresDbContext db,
+            CancellationToken cancellationToken) =>
+        {
+            if (!TryGetCompanyId(principal, out var companyId))
+                return Results.Unauthorized();
+
+            var company = await db.Companies.AsNoTracking()
+                .FirstOrDefaultAsync(item => item.Id == companyId, cancellationToken);
+            if (company is null)
+                return Results.Forbid();
+
+            DateOnly targetDate;
+            if (workDate is { } suppliedDate)
+            {
+                targetDate = suppliedDate;
+            }
+            else
+            {
+                TimeZoneInfo timeZone;
+                try
+                {
+                    timeZone = TimeZoneInfo.FindSystemTimeZoneById(company.TimeZoneId);
+                }
+                catch (TimeZoneNotFoundException)
+                {
+                    return Results.Problem(title: "Company timezone is not configured", statusCode: 500);
+                }
+
+                targetDate = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, timeZone).DateTime);
+            }
+
+            var sessions = await db.AttendanceSessions
+                .AsNoTracking()
+                .Where(item => item.Employee.CompanyId == companyId && item.WorkDate == targetDate)
+                .OrderBy(item => item.CheckInUtc)
+                .Select(item => new DailyAttendanceItem(
+                    item.Id,
+                    item.EmployeeId,
+                    item.Employee.EmployeeCode,
+                    item.Employee.FullName,
+                    item.WorkDate,
+                    item.CheckInUtc,
+                    item.CheckOutUtc,
+                    item.Status,
+                    item.CheckInSource,
+                    item.CheckOutSource,
+                    item.ScheduledStartLocal,
+                    item.ScheduledEndLocal,
+                    item.Breaks.Count(breakRecord => breakRecord.Status == BreakStatus.Open),
+                    item.Breaks.Count(breakRecord => breakRecord.Status == BreakStatus.Completed)))
+                .ToListAsync(cancellationToken);
+
+            return Results.Ok(new DailyAttendanceResponse(targetDate, sessions));
+        })
+        .RequireAuthorization(policy => policy.RequireRole(AppRoles.Manager, AppRoles.Accountant, AppRoles.Supervisor))
+        .WithName("GetDailyAttendance");
+
+        attendance.MapGet("/me", async (
+            ClaimsPrincipal principal,
+            AlFaresDbContext db,
+            CancellationToken cancellationToken) =>
+        {
+            if (!TryGetCompanyId(principal, out var companyId)
+                || !TryGetEmployeeId(principal, out var employeeId))
+                return Results.Forbid();
+
+            var company = await db.Companies.AsNoTracking()
+                .FirstOrDefaultAsync(item => item.Id == companyId, cancellationToken);
+            if (company is null)
+                return Results.Forbid();
+
+            var timeZone = TimeZoneInfo.FindSystemTimeZoneById(company.TimeZoneId);
+            var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, timeZone).DateTime);
+            var session = await db.AttendanceSessions
+                .AsNoTracking()
+                .Where(item => item.EmployeeId == employeeId
+                    && item.Employee.CompanyId == companyId
+                    && item.WorkDate == today)
+                .OrderByDescending(item => item.CheckInUtc)
+                .Select(item => new DailyAttendanceItem(
+                    item.Id,
+                    item.EmployeeId,
+                    item.Employee.EmployeeCode,
+                    item.Employee.FullName,
+                    item.WorkDate,
+                    item.CheckInUtc,
+                    item.CheckOutUtc,
+                    item.Status,
+                    item.CheckInSource,
+                    item.CheckOutSource,
+                    item.ScheduledStartLocal,
+                    item.ScheduledEndLocal,
+                    item.Breaks.Count(breakRecord => breakRecord.Status == BreakStatus.Open),
+                    item.Breaks.Count(breakRecord => breakRecord.Status == BreakStatus.Completed)))
+                .FirstOrDefaultAsync(cancellationToken);
+
+            return session is null ? Results.NoContent() : Results.Ok(session);
+        })
+        .RequireAuthorization(policy => policy.RequireRole(AppRoles.Employee))
+        .WithName("GetMyTodayAttendance");
+
         attendance.MapPost("/me/check-in", async (
             ClaimsPrincipal principal,
             AlFaresDbContext db,
@@ -690,6 +794,22 @@ public static class AttendanceEndpoints
             record.IsPaid,
             record.Reason);
 
+    public sealed record DailyAttendanceItem(
+        Guid Id,
+        Guid EmployeeId,
+        string EmployeeCode,
+        string EmployeeName,
+        DateOnly WorkDate,
+        DateTimeOffset? CheckInUtc,
+        DateTimeOffset? CheckOutUtc,
+        AttendanceStatus Status,
+        AttendanceSource? CheckInSource,
+        AttendanceSource? CheckOutSource,
+        TimeOnly? ScheduledStartLocal,
+        TimeOnly? ScheduledEndLocal,
+        int OpenBreakCount,
+        int CompletedBreakCount);
+    public sealed record DailyAttendanceResponse(DateOnly WorkDate, IReadOnlyList<DailyAttendanceItem> Sessions);
     public sealed record SetAttendancePinRequest(string? Pin);
     public sealed record SharedAttendanceRequest(string? EmployeeCode, string? Pin);
     public sealed record StartBreakRequest(BreakType Type, string? Reason);
