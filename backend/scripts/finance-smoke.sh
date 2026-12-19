@@ -49,7 +49,7 @@ status="$(curl --silent --output "$tmp/bonus-approved.json" --write-out '%{http_
 test "$status" = "200"
 jq -e '.status == "approved"' "$tmp/bonus-approved.json"
 
-curl --silent --show-error --fail "${auth[0]}" \
+curl --silent --show-error --fail -H "Authorization: Bearer $TOKEN" \
   "$API_BASE/api/finance/summary?employeeId=$EMPLOYEE_ID&from=$TODAY&to=$TODAY" \
   > "$tmp/summary-before-reversal.json"
 jq -e '.additions == 100 and .deductions == 500 and .netMovement == -400 and .pendingCount == 0' \
@@ -71,13 +71,13 @@ status="$(curl --silent --output "$tmp/double-reversal.json" --write-out '%{http
   "$API_BASE/api/finance/transactions/$advance_id/reverse")"
 test "$status" = "409"
 
-curl --silent --show-error --fail "${auth[0]}" \
+curl --silent --show-error --fail -H "Authorization: Bearer $TOKEN" \
   "$API_BASE/api/finance/summary?employeeId=$EMPLOYEE_ID&from=$TODAY&to=$TODAY" \
   > "$tmp/summary-after-reversal.json"
 jq -e '.additions == 600 and .deductions == 500 and .netMovement == 100 and .pendingCount == 0' \
   "$tmp/summary-after-reversal.json"
 
-curl --silent --show-error --fail "${auth[0]}" \
+curl --silent --show-error --fail -H "Authorization: Bearer $TOKEN" \
   "$API_BASE/api/finance/transactions?employeeId=$EMPLOYEE_ID&from=$TODAY&to=$TODAY" \
   > "$tmp/transactions.json"
 jq -e --arg advance "$advance_id" --arg bonus "$bonus_id" --arg reversal "$reversal_id" \

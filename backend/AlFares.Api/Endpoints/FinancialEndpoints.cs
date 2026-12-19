@@ -145,8 +145,12 @@ public static class FinancialEndpoints
                 return Results.ValidationProblem(new Dictionary<string, string[]> { ["amount"] = ["قيمة الحركة يجب أن تكون أكبر من صفر ولا تتجاوز 100 مليون جنيه."] });
             if (string.IsNullOrWhiteSpace(description) || description.Length > 1000)
                 return Results.ValidationProblem(new Dictionary<string, string[]> { ["description"] = ["وصف الحركة مطلوب ولا يزيد عن 1000 حرف."] });
-            if (request.IdempotencyKey?.Length > 100)
+            var idempotencyKey = string.IsNullOrWhiteSpace(request.IdempotencyKey)
+                ? null
+                : request.IdempotencyKey.Trim();
+            if (idempotencyKey?.Length > 100)
                 return Results.ValidationProblem(new Dictionary<string, string[]> { ["idempotencyKey"] = ["مفتاح منع التكرار لا يزيد عن 100 حرف."] });
+            var normalizedAmount = decimal.Round(request.Amount, 2, MidpointRounding.AwayFromZero);
             if (request.Type is FinancialTransactionType.Reversal)
                 return Results.ValidationProblem(new Dictionary<string, string[]> { ["type"] = ["لا يمكن إنشاء حركة عكسية يدويًا؛ استخدم إجراء عكس الحركة المعتمدة."] });
 
@@ -171,16 +175,16 @@ public static class FinancialEndpoints
 
             var transactionDateUtc = LocalDateToUtc(localDate, GetTimeZone(company.TimeZoneId));
 
-            if (!string.IsNullOrWhiteSpace(request.IdempotencyKey))
+            if (idempotencyKey is not null)
             {
                 var existing = await db.FinancialTransactions.AsNoTracking()
-                    .FirstOrDefaultAsync(item => item.IdempotencyKey == request.IdempotencyKey, cancellationToken);
+                    .FirstOrDefaultAsync(item => item.IdempotencyKey == idempotencyKey, cancellationToken);
                 if (existing is not null)
                 {
                     var sameRequest = existing.EmployeeId == request.EmployeeId
                         && existing.Type == request.Type
                         && existing.Direction == direction.Value
-                        && existing.Amount == request.Amount
+                        && existing.Amount == normalizedAmount
                         && existing.TransactionDateUtc == transactionDateUtc
                         && existing.Description == description;
                     if (!sameRequest)
@@ -197,11 +201,11 @@ public static class FinancialEndpoints
                 Employee = employee,
                 Type = request.Type,
                 Direction = direction.Value,
-                Amount = decimal.Round(request.Amount, 2, MidpointRounding.AwayFromZero),
+                Amount = normalizedAmount,
                 Status = TransactionStatus.Pending,
                 TransactionDateUtc = transactionDateUtc,
                 Description = description,
-                IdempotencyKey = string.IsNullOrWhiteSpace(request.IdempotencyKey) ? null : request.IdempotencyKey.Trim(),
+                IdempotencyKey = idempotencyKey,
                 RecordedByUserId = actorId
             };
 
