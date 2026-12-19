@@ -8,14 +8,16 @@ import {
 import EmployeesPage from "./EmployeesPage";
 import AttendancePage from "./AttendancePage";
 import SchedulesPage from "./SchedulesPage";
+import EmployeeSchedulesPage from "./EmployeeSchedulesPage";
 import LoginPage from "./LoginPage";
 import { LoginResponse } from "./api";
 
-type Section = "overview" | "employees" | "attendance" | "breaks" | "payroll" | "finance" | "reports" | "settings";
+type Section = "overview" | "employees" | "employeeSchedules" | "attendance" | "breaks" | "payroll" | "finance" | "reports" | "settings";
 
 const navigation: { id: Section; label: string; icon: typeof LayoutDashboard; group: string }[] = [
   { id: "overview", label: "لوحة التحكم", icon: LayoutDashboard, group: "الرئيسية" },
   { id: "employees", label: "إدارة العاملين", icon: Users, group: "إدارة الموارد البشرية" },
+  { id: "employeeSchedules", label: "جداول العاملين", icon: CalendarDays, group: "إدارة الموارد البشرية" },
   { id: "attendance", label: "الحضور والانصراف", icon: Clock3, group: "إدارة الموارد البشرية" },
   { id: "breaks", label: "الغداء والاستئذان", icon: Coffee, group: "إدارة الموارد البشرية" },
   { id: "payroll", label: "المرتبات", icon: Wallet, group: "الحسابات" },
@@ -25,7 +27,7 @@ const navigation: { id: Section; label: string; icon: typeof LayoutDashboard; gr
 ];
 
 const sectionTitles: Record<Section, string> = {
-  overview: "لوحة التحكم", employees: "إدارة العاملين", attendance: "الحضور والانصراف",
+  overview: "لوحة التحكم", employees: "إدارة العاملين", employeeSchedules: "جداول العاملين", attendance: "الحضور والانصراف",
   breaks: "الغداء والاستئذان", payroll: "المرتبات", finance: "السُلف والمسحوبات",
   reports: "التقارير", settings: "إعدادات النظام"
 };
@@ -114,7 +116,7 @@ function Dashboard({ employeeCount }: { employeeCount?: number }) {
 
 function SectionPlaceholder({ section }: { section: Section }) {
   const descriptions: Record<Section, string> = {
-    overview: "", employees: "",
+    overview: "", employees: "", employeeSchedules: "",
     attendance: "تسجيل الحضور والانصراف من العامل أو المسؤول ومراجعة التعديلات.",
     breaks: "متابعة الغداء والاستئذان وفترات الخروج والعودة.",
     payroll: "إعداد كشوف المرتبات ومراجعتها ثم اعتماد المدير قبل الصرف.",
@@ -139,13 +141,15 @@ export default function App() {
   const [active, setActive] = useState<Section>("overview");
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [query, setQuery] = useState("");
-  const current = navigation.find((item) => item.id === active)!;
+  const canViewEmployeeSchedules = session?.user.roles.some(role => ["Manager", "Accountant", "Supervisor"].includes(role)) ?? false;
+  const visibleNavigation = navigation.filter(item => item.id !== "employeeSchedules" || canViewEmployeeSchedules);
+  const current = visibleNavigation.find((item) => item.id === active) ?? navigation[0];
   const grouped = useMemo(() => {
-    const filtered = navigation.filter((item) => item.label.includes(query.trim()));
+    const filtered = visibleNavigation.filter((item) => item.label.includes(query.trim()));
     return ["الرئيسية", "إدارة الموارد البشرية", "الحسابات", "الإدارة"].map((group) => ({
       group, items: filtered.filter((item) => item.group === group)
     })).filter((group) => group.items.length);
-  }, [query]);
+  }, [query, canViewEmployeeSchedules]);
 
   if (!session) {
     return <LoginPage onLogin={(value) => { setSession(value); setActive("overview"); }} />;
@@ -203,6 +207,7 @@ export default function App() {
         <div className="page-content">
           {active === "overview" && <Dashboard />}
           {active === "employees" && <EmployeesPage token={session.accessToken} canManage={canManageEmployees} />}
+          {active === "employeeSchedules" && <EmployeeSchedulesPage token={session.accessToken} canManage={canManageEmployees} />}
           {active === "attendance" && <AttendancePage
             token={session.accessToken}
             canRecord={session.user.roles.includes("Manager") || session.user.roles.includes("Supervisor")}
@@ -211,7 +216,7 @@ export default function App() {
             token={session.accessToken}
             canManage={session.user.roles.includes("Manager")}
           />}
-          {!["overview", "employees", "attendance", "settings"].includes(active) && <SectionPlaceholder section={current.id} />}
+          {!["overview", "employees", "employeeSchedules", "attendance", "settings"].includes(active) && <SectionPlaceholder section={current.id} />}
           <footer className="footer"><span>© {new Date().getFullYear()} شركة الفارس</span><span>نظام إدارة العاملين والمرتبات <b>•</b> الإصدار التأسيسي</span></footer>
         </div>
       </main>
