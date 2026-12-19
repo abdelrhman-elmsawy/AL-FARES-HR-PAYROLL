@@ -685,7 +685,7 @@ public static class AttendanceEndpoints
         session.CheckOutSource = source;
         session.CheckOutRecordedByUserId = actorId;
 
-        session.Events.Add(new AttendanceEvent
+        db.AttendanceEvents.Add(new AttendanceEvent
         {
             Id = Guid.NewGuid(),
             AttendanceSessionId = session.Id,
