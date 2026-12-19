@@ -186,6 +186,10 @@ public sealed class AttendanceSession
     public string? ShiftCode { get; set; }
     public Guid? WorkShiftId { get; set; }
     public WorkShift? WorkShift { get; set; }
+    public TimeOnly? ScheduledStartLocal { get; set; }
+    public TimeOnly? ScheduledEndLocal { get; set; }
+    public decimal? ExpectedPaidHours { get; set; }
+    public bool IsOvernightShift { get; set; }
     public AttendanceStatus Status { get; set; } = AttendanceStatus.Incomplete;
     public DateTimeOffset? CheckInUtc { get; set; }
     public DateTimeOffset? CheckOutUtc { get; set; }
