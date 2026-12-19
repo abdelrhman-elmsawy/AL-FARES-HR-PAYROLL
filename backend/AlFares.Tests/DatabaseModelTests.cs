@@ -25,6 +25,21 @@ public sealed class DatabaseModelTests
         Assert.Equal("employee_attendance_pins", model.FindEntityType(typeof(EmployeeAttendancePin))?.GetTableName());
         Assert.Equal("leave_requests", model.FindEntityType(typeof(LeaveRequest))?.GetTableName());
         Assert.Equal("overtime_records", model.FindEntityType(typeof(OvertimeRecord))?.GetTableName());
+        Assert.Equal("work_shifts", model.FindEntityType(typeof(WorkShift))?.GetTableName());
+        Assert.Equal("company_work_schedules", model.FindEntityType(typeof(CompanyWorkSchedule))?.GetTableName());
+        Assert.Equal("employee_work_schedules", model.FindEntityType(typeof(EmployeeWorkSchedule))?.GetTableName());
+
+        var employeeScheduleEntity = model.FindEntityType(typeof(EmployeeWorkSchedule));
+        Assert.NotNull(employeeScheduleEntity);
+        Assert.Contains(employeeScheduleEntity!.GetIndexes(), index =>
+            index.IsUnique
+            && index.Properties.Select(property => property.Name)
+                .SequenceEqual(new[]
+                {
+                    nameof(EmployeeWorkSchedule.EmployeeId),
+                    nameof(EmployeeWorkSchedule.DayOfWeek),
+                    nameof(EmployeeWorkSchedule.EffectiveFrom)
+                }));
         Assert.NotNull(model.FindEntityType(typeof(AttendanceSession))?
             .FindProperty(nameof(AttendanceSession.ScheduledStartLocal)));
         Assert.NotNull(model.FindEntityType(typeof(AttendanceSession))?
