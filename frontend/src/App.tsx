@@ -125,6 +125,7 @@ function Dashboard({ employeeCount }: { employeeCount?: number }) {
 function SectionPlaceholder({ section }: { section: Section }) {
   const descriptions: Record<Section, string> = {
     overview: "", employees: "", employeeSchedules: "", leaves: "", overtime: "",
+    myPayslips: "عرض قسائم الراتب الخاصة بحساب العامل.",
     attendance: "تسجيل الحضور والانصراف من العامل أو المسؤول ومراجعة التعديلات.",
     breaks: "متابعة الغداء والاستئذان وفترات الخروج والعودة.",
     payroll: "إعداد كشوف المرتبات ومراجعتها ثم اعتماد المدير قبل الصرف.",
