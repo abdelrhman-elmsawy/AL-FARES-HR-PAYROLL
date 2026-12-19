@@ -13,6 +13,7 @@ export type Employee = {
   hireDate: string;
   status: "active" | "suspended" | "terminated";
   hasLoginAccount: boolean;
+  loginAccountActive: boolean | null;
 };
 
 export class ApiError extends Error {

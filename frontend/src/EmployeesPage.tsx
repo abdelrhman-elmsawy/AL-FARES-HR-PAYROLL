@@ -68,6 +68,9 @@ export default function EmployeesPage({ token, canManage }: EmployeesPageProps) 
   const [search, setSearch] = useState("");
   const [showCreate, setShowCreate] = useState(false);
   const [accountEmployee, setAccountEmployee] = useState<Employee | null>(null);
+  const [passwordEmployee, setPasswordEmployee] = useState<Employee | null>(null);
+  const [accountActionEmployeeId, setAccountActionEmployeeId] = useState<string | null>(null);
+  const [actionError, setActionError] = useState("");
   const [notice, setNotice] = useState("");
 
   const loadEmployees = useCallback(async () => {
@@ -86,6 +89,27 @@ export default function EmployeesPage({ token, canManage }: EmployeesPageProps) 
   useEffect(() => {
     void loadEmployees();
   }, [loadEmployees]);
+
+  async function updateAccountStatus(employee: Employee, isActive: boolean) {
+    setAccountActionEmployeeId(employee.id);
+    setActionError("");
+    setNotice("");
+    try {
+      await apiRequest<void>(
+        `/api/employees/${employee.id}/account/status`,
+        token,
+        { method: "POST", body: JSON.stringify({ isActive }) }
+      );
+      setNotice(isActive
+        ? `تم تفعيل حساب الدخول للعامل ${employee.fullName}.`
+        : `تم إيقاف حساب الدخول للعامل ${employee.fullName} وإنهاء جلساته الحالية.`);
+      await loadEmployees();
+    } catch (error) {
+      setActionError(error instanceof ApiError ? error.message : "تعذر تحديث حالة حساب العامل.");
+    } finally {
+      setAccountActionEmployeeId(null);
+    }
+  }
 
   const filtered = employees.filter((employee) =>
     [employee.fullName, employee.employeeCode, employee.phoneNumber ?? ""]
@@ -125,6 +149,7 @@ export default function EmployeesPage({ token, canManage }: EmployeesPageProps) 
         </div>
 
         {loadError && <div className="inline-error" role="alert">{loadError}</div>}
+        {actionError && <div className="inline-error" role="alert">{actionError}</div>}
 
         {loading ? (
           <div className="table-message">جارٍ تحميل بيانات العاملين...</div>
@@ -149,7 +174,22 @@ export default function EmployeesPage({ token, canManage }: EmployeesPageProps) 
                     <td><span className={`employee-status ${employee.status}`}>{statusLabel(employee.status)}</span></td>
                     {canManage && <td>
                       {employee.hasLoginAccount
-                        ? <span className="employee-account-status">حساب مفعل</span>
+                        ? <div className="employee-account-controls">
+                            <span className={`employee-account-status ${employee.loginAccountActive ? "" : "disabled"}`}>
+                              {employee.loginAccountActive ? "حساب مفعل" : "حساب موقوف"}
+                            </span>
+                            <button type="button" className="employee-account-button"
+                              onClick={() => { setActionError(""); setPasswordEmployee(employee); }}>
+                              <KeyRound size={14} /> تعيين كلمة مرور
+                            </button>
+                            <button type="button" className="employee-account-button"
+                              disabled={accountActionEmployeeId === employee.id}
+                              onClick={() => void updateAccountStatus(employee, !employee.loginAccountActive)}>
+                              {accountActionEmployeeId === employee.id
+                                ? "جارٍ التحديث..."
+                                : employee.loginAccountActive ? "إيقاف الحساب" : "تفعيل الحساب"}
+                            </button>
+                          </div>
                         : employee.status === "active"
                           ? <button type="button" className="employee-account-button"
                               onClick={() => { setNotice(""); setAccountEmployee(employee); }}>
@@ -178,6 +218,17 @@ export default function EmployeesPage({ token, canManage }: EmployeesPageProps) 
           const employeeName = accountEmployee.fullName;
           setAccountEmployee(null);
           setNotice("تم إنشاء حساب الدخول للعامل " + employeeName + ". سلّمه بيانات الدخول عبر وسيلة آمنة.");
+          await loadEmployees();
+        }}
+      />}
+      {passwordEmployee && <ResetEmployeeAccountPasswordModal
+        token={token}
+        employee={passwordEmployee}
+        onClose={() => setPasswordEmployee(null)}
+        onUpdated={async () => {
+          const employeeName = passwordEmployee.fullName;
+          setPasswordEmployee(null);
+          setNotice("تم تغيير كلمة مرور حساب " + employeeName + " وإنهاء جلساته السابقة. سلّم كلمة المرور الجديدة بشكل آمن.");
           await loadEmployees();
         }}
       />}
@@ -386,6 +437,81 @@ function CreateEmployeeAccountModal({ token, employee, onClose, onCreated }: {
             <button type="button" className="secondary-button" onClick={onClose} disabled={saving}>إلغاء</button>
             <button type="submit" className="primary-button" disabled={saving}>
               {saving ? "جارٍ إنشاء الحساب..." : "إنشاء حساب العامل"}
+            </button>
+          </div>
+        </form>
+      </section>
+    </div>
+  );
+}
+
+
+function ResetEmployeeAccountPasswordModal({ token, employee, onClose, onUpdated }: {
+  token: string;
+  employee: Employee;
+  onClose: () => void;
+  onUpdated: () => Promise<void>;
+}) {
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError("");
+    if (newPassword !== confirmPassword) {
+      setError("كلمتا المرور غير متطابقتين.");
+      return;
+    }
+
+    setSaving(true);
+    try {
+      await apiRequest<void>(
+        `/api/employees/${employee.id}/account/password`,
+        token,
+        { method: "POST", body: JSON.stringify({ newPassword }) }
+      );
+      await onUpdated();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "تعذر تغيير كلمة مرور حساب العامل.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="modal-backdrop" role="presentation"
+      onMouseDown={event => { if (event.target === event.currentTarget && !saving) onClose(); }}>
+      <section className="employee-modal employee-account-modal" role="dialog" aria-modal="true" aria-labelledby="employee-reset-password-title">
+        <div className="modal-heading">
+          <div><span className="eyebrow">إدارة حساب العامل</span><h2 id="employee-reset-password-title">إعادة تعيين كلمة المرور</h2></div>
+          <button type="button" className="icon-button" onClick={onClose} disabled={saving} aria-label="إغلاق"><X size={18} /></button>
+        </div>
+        <form className="employee-form" onSubmit={submit}>
+          <div className="employee-account-summary">
+            <strong>{employee.fullName}</strong>
+            <span>كود العامل: {employee.employeeCode}</span>
+          </div>
+          <div className="form-field">
+            <label htmlFor="employee-reset-password">كلمة المرور الجديدة *</label>
+            <input id="employee-reset-password" type="password" value={newPassword}
+              onChange={event => setNewPassword(event.target.value)} minLength={12}
+              autoComplete="new-password" required />
+            <small>12 حرفًا على الأقل، مع حرف كبير وصغير ورقم ورمز خاص.</small>
+          </div>
+          <div className="form-field">
+            <label htmlFor="employee-reset-password-confirm">تأكيد كلمة المرور *</label>
+            <input id="employee-reset-password-confirm" type="password" value={confirmPassword}
+              onChange={event => setConfirmPassword(event.target.value)} minLength={12}
+              autoComplete="new-password" required />
+          </div>
+          <p className="employee-account-security">لن يتم حفظ كلمة المرور في سجل التدقيق. سيُطلب من العامل استخدام كلمة المرور الجديدة، وستنتهي جميع الجلسات السابقة فورًا.</p>
+          {error && <div className="inline-error" role="alert">{error}</div>}
+          <div className="modal-actions">
+            <button type="button" className="secondary-button" onClick={onClose} disabled={saving}>إلغاء</button>
+            <button type="submit" className="primary-button" disabled={saving}>
+              {saving ? "جارٍ تغيير كلمة المرور..." : "تأكيد إعادة التعيين"}
             </button>
           </div>
         </form>

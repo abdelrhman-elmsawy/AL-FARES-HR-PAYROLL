@@ -199,6 +199,9 @@
 /* Employee self-service payslips and linked login accounts */
 .employee-account-button{display:inline-flex;align-items:center;gap:6px;border:1px solid #d8e4eb;background:#f3f7fa;color:#315e74;padding:7px 9px;border-radius:7px;font-size:10px;font-weight:700;white-space:nowrap}
 .employee-account-status{display:inline-flex;border-radius:20px;background:#eaf4ed;color:#397454;padding:5px 9px;font-size:9px;font-weight:700;white-space:nowrap}
+.employee-account-status.disabled{background:#fff0ec;color:#a14d3c}
+.employee-account-controls{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.employee-account-button:disabled{opacity:.55;cursor:not-allowed}
 .employee-account-modal{width:min(100%,520px)}
 .employee-account-summary{display:flex;flex-direction:column;gap:4px;background:#fbf7ee;border:1px solid #eee3cc;border-radius:9px;padding:12px 14px}
 .employee-account-summary strong{font-size:13px;color:var(--navy)}

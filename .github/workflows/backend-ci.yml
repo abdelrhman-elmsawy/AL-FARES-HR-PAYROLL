@@ -584,4 +584,68 @@ jobs:
           disabled_employee_payslips_status="$(curl --silent --output /tmp/al-fares-disabled-employee-payslips.json --write-out '%{http_code}' \
             -H "Authorization: Bearer $second_employee_token" \
             http://127.0.0.1:5087/api/payroll/me/payslips)"
-          test "$disabled_employee_payslips_status" = "403"
+          test "$disabled_employee_payslips_status" = "401"
+
+          # Only managers may operate employee login accounts.
+          employee_status_change_denied="$(curl --silent --output /tmp/al-fares-employee-status-denied.json --write-out '%{http_code}' -X POST \\
+            -H "Authorization: Bearer $employee_token" -H "Content-Type: application/json" \\
+            -d '{"isActive":false}' "http://127.0.0.1:5087/api/employees/$employee_id/account/status")"
+          test "$employee_status_change_denied" = "403"
+
+          # A manager reset changes the password, rotates the security stamp, and invalidates old JWTs.
+          reset_employee_password="CI-Reset-$(openssl rand -hex 8)!Cc7"
+          jq -n --arg password "$reset_employee_password" '{newPassword:$password}' \\
+            > /tmp/al-fares-password-reset.json
+          password_reset_status="$(curl --silent --output /tmp/al-fares-password-reset-result.json --write-out '%{http_code}' -X POST \\
+            -H "Authorization: Bearer $token" -H "Content-Type: application/json" \\
+            --data @/tmp/al-fares-password-reset.json \\
+            "http://127.0.0.1:5087/api/employees/$employee_id/account/password")"
+          test "$password_reset_status" = "204"
+
+          old_session_after_password_reset="$(curl --silent --output /tmp/al-fares-old-session-reset.json --write-out '%{http_code}' \\
+            -H "Authorization: Bearer $employee_token" http://127.0.0.1:5087/api/payroll/me/payslips)"
+          test "$old_session_after_password_reset" = "401"
+
+          jq -n --arg username "ci.employee.one" --arg password "$reset_employee_password" \\
+            '{username:$username,password:$password}' > /tmp/al-fares-employee-reset-login.json
+          curl --silent --show-error --fail -H "Content-Type: application/json" \\
+            --data @/tmp/al-fares-employee-reset-login.json \\
+            http://127.0.0.1:5087/api/auth/login > /tmp/al-fares-employee-reset-login-result.json
+          reset_employee_token="$(jq -r '.accessToken' /tmp/al-fares-employee-reset-login-result.json)"
+          test -n "$reset_employee_token" && test "$reset_employee_token" != "null"
+
+          deactivate_status="$(curl --silent --output /tmp/al-fares-account-deactivate.json --write-out '%{http_code}' -X POST \\
+            -H "Authorization: Bearer $token" -H "Content-Type: application/json" \\
+            -d '{"isActive":false}' "http://127.0.0.1:5087/api/employees/$employee_id/account/status")"
+          test "$deactivate_status" = "204"
+          disabled_account_session_status="$(curl --silent --output /tmp/al-fares-account-disabled-session.json --write-out '%{http_code}' \\
+            -H "Authorization: Bearer $reset_employee_token" \\
+            http://127.0.0.1:5087/api/payroll/me/payslips)"
+          test "$disabled_account_session_status" = "401"
+
+          reactivate_status="$(curl --silent --output /tmp/al-fares-account-reactivate.json --write-out '%{http_code}' -X POST \\
+            -H "Authorization: Bearer $token" -H "Content-Type: application/json" \\
+            -d '{"isActive":true}' "http://127.0.0.1:5087/api/employees/$employee_id/account/status")"
+          test "$reactivate_status" = "204"
+          old_session_after_reactivation="$(curl --silent --output /tmp/al-fares-old-session-reactivated.json --write-out '%{http_code}' \\
+            -H "Authorization: Bearer $reset_employee_token" \\
+            http://127.0.0.1:5087/api/payroll/me/payslips)"
+          test "$old_session_after_reactivation" = "401"
+
+          curl --silent --show-error --fail -H "Content-Type: application/json" \\
+            --data @/tmp/al-fares-employee-reset-login.json \\
+            http://127.0.0.1:5087/api/auth/login > /tmp/al-fares-employee-reactivated-login.json
+          reactivated_employee_token="$(jq -r '.accessToken' /tmp/al-fares-employee-reactivated-login.json)"
+          test -n "$reactivated_employee_token" && test "$reactivated_employee_token" != "null"
+          curl --silent --show-error --fail -H "Authorization: Bearer $reactivated_employee_token" \\
+            http://127.0.0.1:5087/api/payroll/me/payslips > /tmp/al-fares-reactivated-payslips.json
+          jq -e 'length == 1 and .[0].employeeCode == "CI-EMP-001"' /tmp/al-fares-reactivated-payslips.json
+
+          account_management_audit_count="$(docker exec "$db_container_id" psql -U alfare_app -d alfare_hr -tAc \\
+            "SELECT count(*) FROM \\\"AuditLogs\\\" WHERE \\\"EntityName\\\" = 'AppUser' AND \\\"EntityId\\\" = '$employee_user_id' AND \\\"Action\\\" IN ('EmployeeAccountPasswordReset','EmployeeAccountDeactivated','EmployeeAccountReactivated')")"
+          test "$account_management_audit_count" -eq 3
+
+          curl --silent --show-error --fail -H "Authorization: Bearer $token" \\
+            http://127.0.0.1:5087/api/employees > /tmp/al-fares-employees-account-status.json
+          jq -e --arg id "$employee_id" 'any(.[]; .id == $id and .hasLoginAccount == true and .loginAccountActive == true)' \\
+            /tmp/al-fares-employees-account-status.json

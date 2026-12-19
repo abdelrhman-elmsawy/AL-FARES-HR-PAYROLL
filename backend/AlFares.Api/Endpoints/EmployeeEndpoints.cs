@@ -37,7 +37,10 @@ public static class EmployeeEndpoints
                     employee.PhoneNumber,
                     employee.HireDate,
                     employee.Status,
-                    db.Users.Any(user => user.EmployeeId == employee.Id && user.CompanyId == companyId)))
+                    db.Users.Any(user => user.EmployeeId == employee.Id && user.CompanyId == companyId),
+                    db.Users.Where(user => user.EmployeeId == employee.Id && user.CompanyId == companyId)
+                        .Select(user => (bool?)user.IsActive)
+                        .FirstOrDefault()))
                 .ToListAsync(cancellationToken);
 
             return Results.Ok(employees);
@@ -153,6 +156,133 @@ public static class EmployeeEndpoints
         })
         .RequireAuthorization(policy => policy.RequireRole(AppRoles.Manager))
         .WithName("CreateEmployeeAccount");
+
+        group.MapPost("/{employeeId:guid}/account/password", async (
+            Guid employeeId,
+            ResetEmployeeAccountPasswordRequest request,
+            ClaimsPrincipal principal,
+            AlFaresDbContext db,
+            UserManager<AppUser> userManager,
+            CancellationToken cancellationToken) =>
+        {
+            if (!TryGetCompanyId(principal, out var companyId)
+                || !Guid.TryParse(principal.FindFirstValue("sub"), out var actorUserId))
+                return Results.Unauthorized();
+
+            if (string.IsNullOrWhiteSpace(request.NewPassword))
+                return Results.ValidationProblem(new Dictionary<string, string[]>
+                {
+                    ["newPassword"] = ["كلمة المرور الجديدة مطلوبة."]
+                });
+
+            var account = await userManager.Users.FirstOrDefaultAsync(
+                user => user.EmployeeId == employeeId && user.CompanyId == companyId,
+                cancellationToken);
+            if (account is null)
+                return Results.NotFound();
+
+            await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+            var resetToken = await userManager.GeneratePasswordResetTokenAsync(account);
+            var resetResult = await userManager.ResetPasswordAsync(account, resetToken, request.NewPassword);
+            if (!resetResult.Succeeded)
+            {
+                await transaction.RollbackAsync(cancellationToken);
+                return Results.ValidationProblem(new Dictionary<string, string[]>
+                {
+                    ["newPassword"] = resetResult.Errors.Select(error => error.Description).ToArray()
+                });
+            }
+
+            // Rotate the session stamp so previously issued access tokens stop working.
+            var stampResult = await userManager.UpdateSecurityStampAsync(account);
+            if (!stampResult.Succeeded)
+            {
+                await transaction.RollbackAsync(cancellationToken);
+                return Results.Problem(
+                    title: "تعذر إنهاء الجلسات السابقة للحساب.",
+                    statusCode: StatusCodes.Status500InternalServerError);
+            }
+
+            db.AuditLogs.Add(new AuditLog
+            {
+                Id = Guid.NewGuid(),
+                ActorUserId = actorUserId,
+                EntityName = "AppUser",
+                EntityId = account.Id.ToString(),
+                Action = "EmployeeAccountPasswordReset",
+                Reason = "Manager reset the employee account password.",
+                AfterJson = JsonSerializer.Serialize(new
+                {
+                    account.UserName,
+                    account.EmployeeId,
+                    passwordChangedAtUtc = DateTimeOffset.UtcNow,
+                    previousSessionsRevoked = true
+                })
+            });
+
+            await db.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+            return Results.NoContent();
+        })
+        .RequireAuthorization(policy => policy.RequireRole(AppRoles.Manager))
+        .WithName("ResetEmployeeAccountPassword");
+
+        group.MapPost("/{employeeId:guid}/account/status", async (
+            Guid employeeId,
+            SetEmployeeAccountStatusRequest request,
+            ClaimsPrincipal principal,
+            AlFaresDbContext db,
+            CancellationToken cancellationToken) =>
+        {
+            if (!TryGetCompanyId(principal, out var companyId)
+                || !Guid.TryParse(principal.FindFirstValue("sub"), out var actorUserId))
+                return Results.Unauthorized();
+
+            if (request.IsActive is null)
+                return Results.ValidationProblem(new Dictionary<string, string[]>
+                {
+                    ["isActive"] = ["يجب تحديد حالة الحساب."]
+                });
+
+            var account = await db.Users.FirstOrDefaultAsync(
+                user => user.EmployeeId == employeeId && user.CompanyId == companyId,
+                cancellationToken);
+            if (account is null)
+                return Results.NotFound();
+
+            var newStatus = request.IsActive.Value;
+            if (account.IsActive == newStatus)
+                return Results.NoContent();
+
+            var previousStatus = account.IsActive;
+            account.IsActive = newStatus;
+            account.SecurityStamp = Guid.NewGuid().ToString();
+
+            db.AuditLogs.Add(new AuditLog
+            {
+                Id = Guid.NewGuid(),
+                ActorUserId = actorUserId,
+                EntityName = "AppUser",
+                EntityId = account.Id.ToString(),
+                Action = newStatus ? "EmployeeAccountReactivated" : "EmployeeAccountDeactivated",
+                Reason = newStatus
+                    ? "Manager reactivated the employee account."
+                    : "Manager deactivated the employee account.",
+                BeforeJson = JsonSerializer.Serialize(new { isActive = previousStatus }),
+                AfterJson = JsonSerializer.Serialize(new
+                {
+                    isActive = newStatus,
+                    account.UserName,
+                    account.EmployeeId,
+                    sessionRevoked = true
+                })
+            });
+
+            await db.SaveChangesAsync(cancellationToken);
+            return Results.NoContent();
+        })
+        .RequireAuthorization(policy => policy.RequireRole(AppRoles.Manager))
+        .WithName("SetEmployeeAccountStatus");
 
         group.MapGet("/{employeeId:guid}", async (
             Guid employeeId,
@@ -384,9 +514,12 @@ public sealed record EmployeeListItem(
     string? PhoneNumber,
     DateOnly HireDate,
     EmploymentStatus Status,
-    bool HasLoginAccount);
+    bool HasLoginAccount,
+    bool? LoginAccountActive);
 
 public sealed record CreateEmployeeAccountRequest(string? Username, string? Password);
+public sealed record ResetEmployeeAccountPasswordRequest(string? NewPassword);
+public sealed record SetEmployeeAccountStatusRequest(bool? IsActive);
 
 public sealed record EmployeeAccountCreated(Guid Id, string Username, Guid EmployeeId);
 

@@ -57,7 +57,8 @@ builder.Services.AddIdentityCore<AppUser>(options =>
 })
 .AddRoles<IdentityRole<Guid>>()
 .AddEntityFrameworkStores<AlFaresDbContext>()
-.AddSignInManager();
+.AddSignInManager()
+.AddDefaultTokenProviders();
 
 builder.Services.AddScoped<IPasswordHasher<EmployeeAttendancePin>, PasswordHasher<EmployeeAttendancePin>>();
 
@@ -77,6 +78,33 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
             ClockSkew = TimeSpan.FromMinutes(1),
             NameClaimType = "name",
             RoleClaimType = "role"
+        };
+        options.Events = new JwtBearerEvents
+        {
+            OnTokenValidated = async context =>
+            {
+                var principal = context.Principal;
+                if (!Guid.TryParse(principal?.FindFirstValue(JwtRegisteredClaimNames.Sub), out var userId))
+                {
+                    context.Fail("The access token does not identify an active account.");
+                    return;
+                }
+
+                var presentedStamp = principal?.FindFirstValue("security_stamp");
+                var db = context.HttpContext.RequestServices.GetRequiredService<AlFaresDbContext>();
+                var account = await db.Users.AsNoTracking()
+                    .Where(user => user.Id == userId)
+                    .Select(user => new { user.IsActive, user.SecurityStamp })
+                    .SingleOrDefaultAsync(context.HttpContext.RequestAborted);
+
+                if (account is null
+                    || !account.IsActive
+                    || string.IsNullOrWhiteSpace(presentedStamp)
+                    || !string.Equals(account.SecurityStamp, presentedStamp, StringComparison.Ordinal))
+                {
+                    context.Fail("The account is inactive or its security credentials have changed.");
+                }
+            }
         };
     });
 
@@ -167,6 +195,7 @@ app.MapPost("/api/auth/login", async (
         new(JwtRegisteredClaimNames.Sub, user.Id.ToString()),
         new(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString()),
         new("name", user.UserName ?? string.Empty),
+        new("security_stamp", user.SecurityStamp ?? string.Empty),
         new("company_id", user.CompanyId.ToString())
     };
     if (user.EmployeeId is { } employeeId)
