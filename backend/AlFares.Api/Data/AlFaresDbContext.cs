@@ -98,6 +98,8 @@ public sealed class AlFaresDbContext(DbContextOptions<AlFaresDbContext> options)
             entity.HasKey(x => x.Id);
             entity.Property(x => x.ShiftCode).HasMaxLength(40);
             entity.HasIndex(x => new { x.EmployeeId, x.WorkDate });
+            entity.HasIndex(x => x.EmployeeId).IsUnique()
+                .HasFilter("\"CheckOutUtc\" IS NULL");
             entity.HasOne(x => x.Employee).WithMany(x => x.AttendanceSessions)
                 .HasForeignKey(x => x.EmployeeId).OnDelete(DeleteBehavior.Restrict);
         });
