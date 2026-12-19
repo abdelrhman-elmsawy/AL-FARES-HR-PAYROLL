@@ -1,5 +1,5 @@
 import { FormEvent, useCallback, useEffect, useState } from "react";
-import { CalendarDays, Clock3, Plus, RefreshCw, Save, Settings2, Trash2 } from "lucide-react";
+import { CalendarDays, Clock3, Plus, RefreshCw, Save, Settings2 } from "lucide-react";
 import { apiRequest, ApiError } from "./api";
 
 type WorkShift = {
