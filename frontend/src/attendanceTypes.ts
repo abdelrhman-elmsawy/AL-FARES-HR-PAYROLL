@@ -1,0 +1,35 @@
+export type DailyAttendanceItem = {
+  id: string;
+  employeeId: string;
+  employeeCode: string;
+  employeeName: string;
+  workDate: string;
+  checkInUtc: string | null;
+  checkOutUtc: string | null;
+  status: "present" | "late" | "absent" | "leave" | "holiday" | "restDay" | "incomplete";
+  checkInSource: "employeeAccount" | "sharedDevicePin" | "supervisor" | "administrator" | null;
+  checkOutSource: "employeeAccount" | "sharedDevicePin" | "supervisor" | "administrator" | null;
+  scheduledStartLocal: string | null;
+  scheduledEndLocal: string | null;
+  openBreakCount: number;
+  completedBreakCount: number;
+};
+
+export type DailyAttendanceResponse = {
+  workDate: string;
+  sessions: DailyAttendanceItem[];
+};
+
+export type AttendanceResult = {
+  id: string;
+  employeeId: string;
+  employeeName: string;
+  workDate: string;
+  checkInUtc: string | null;
+  checkOutUtc: string | null;
+  status: DailyAttendanceItem["status"];
+  checkInSource: DailyAttendanceItem["checkInSource"];
+  checkOutSource: DailyAttendanceItem["checkOutSource"];
+  scheduledStartLocal: string | null;
+  scheduledEndLocal: string | null;
+};
