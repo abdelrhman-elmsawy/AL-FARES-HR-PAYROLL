@@ -96,7 +96,7 @@ jobs:
           test "$employee_list_status" = "200"
           test "$(jq 'length' /tmp/al-fares-employees.json)" -eq 0
 
-          TODAY="$(date -u +%F)"
+          TODAY="$(TZ=Africa/Cairo date +%F)"
           cat > /tmp/al-fares-create-employee.json <<JSON
           {
             "employeeCode": "CI-EMP-001",
