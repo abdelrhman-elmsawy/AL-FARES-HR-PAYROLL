@@ -6,6 +6,7 @@ import {
   Users, Wallet, X
 } from "lucide-react";
 import EmployeesPage from "./EmployeesPage";
+import AttendancePage from "./AttendancePage";
 import LoginPage from "./LoginPage";
 import { LoginResponse } from "./api";
 
@@ -201,7 +202,11 @@ export default function App() {
         <div className="page-content">
           {active === "overview" && <Dashboard />}
           {active === "employees" && <EmployeesPage token={session.accessToken} canManage={canManageEmployees} />}
-          {!["overview", "employees"].includes(active) && <SectionPlaceholder section={current.id} />}
+          {active === "attendance" && <AttendancePage
+            token={session.accessToken}
+            canRecord={session.user.roles.includes("Manager") || session.user.roles.includes("Supervisor")}
+          />}
+          {!["overview", "employees", "attendance"].includes(active) && <SectionPlaceholder section={current.id} />}
           <footer className="footer"><span>© {new Date().getFullYear()} شركة الفارس</span><span>نظام إدارة العاملين والمرتبات <b>•</b> الإصدار التأسيسي</span></footer>
         </div>
       </main>
