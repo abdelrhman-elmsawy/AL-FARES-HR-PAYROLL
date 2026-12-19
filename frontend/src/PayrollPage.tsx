@@ -167,6 +167,7 @@ export default function PayrollPage({
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [paymentItem, setPaymentItem] = useState<PayrollItem | null>(null);
+  const [payslipItem, setPayslipItem] = useState<PayrollItem | null>(null);
   const [paymentAmount, setPaymentAmount] = useState("");
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("cash");
   const [paymentReference, setPaymentReference] = useState("");
@@ -212,6 +213,12 @@ export default function PayrollPage({
 
   useEffect(() => { void loadPeriods(); }, [loadPeriods]);
   useEffect(() => { void loadDetails(selectedPeriodId); }, [selectedPeriodId, loadDetails]);
+  useEffect(() => { setPayslipItem(null); }, [selectedPeriodId]);
+  useEffect(() => {
+    if (payslipItem) document.body.classList.add("payslip-print-mode");
+    else document.body.classList.remove("payslip-print-mode");
+    return () => document.body.classList.remove("payslip-print-mode");
+  }, [payslipItem]);
 
   async function createPeriod(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -447,13 +454,22 @@ export default function PayrollPage({
                         <td>{money(item.paidAmount)}</td>
                         <td className={item.balanceDue > 0 ? "payroll-balance-due" : "payroll-balance-settled"}>{money(item.balanceDue)}</td>
                         <td>
-                          {canRecordPayments
-                            && (details.status === "approved" || details.status === "partiallyPaid")
-                            && item.balanceDue > 0
-                            ? <button type="button" className="payroll-pay-button" onClick={() => openPayment(item)}>
-                                <CreditCard size={14} /> تسجيل دفعة
+                          <div className="payroll-row-actions">
+                            {details.status !== "draft" && details.status !== "cancelled" && (
+                              <button type="button" className="payroll-payslip-button"
+                                onClick={() => setPayslipItem(item)}
+                                aria-label={"عرض قسيمة راتب " + item.employeeName}>
+                                <FileText size={14} /> قسيمة الراتب
                               </button>
-                            : <span className="muted-action">—</span>}
+                            )}
+                            {canRecordPayments
+                              && (details.status === "approved" || details.status === "partiallyPaid")
+                              && item.balanceDue > 0 && (
+                                <button type="button" className="payroll-pay-button" onClick={() => openPayment(item)}>
+                                  <CreditCard size={14} /> تسجيل دفعة
+                                </button>
+                              )}
+                          </div>
                         </td>
                       </tr>
                     ))}
@@ -511,6 +527,95 @@ export default function PayrollPage({
 
       {!details && !detailsLoading && selectedPeriodId && (
         <div className="table-message">تعذر تحميل كشف الفترة المحددة.</div>
+      )}
+
+      {payslipItem && details && (
+        <div className="payslip-preview-backdrop" role="presentation">
+          <div className="payslip-preview-toolbar">
+            <p>معاينة قسيمة الراتب · من نافذة الطباعة اختر «حفظ كملف PDF» للتصدير.</p>
+            <div>
+              <button type="button" className="primary-button" onClick={() => window.print()}>
+                <FileText size={15} /> طباعة / حفظ PDF
+              </button>
+              <button type="button" className="secondary-button" onClick={() => setPayslipItem(null)}>
+                <X size={15} /> إغلاق
+              </button>
+            </div>
+          </div>
+          <article className="payslip-print-document" dir="rtl">
+            <header className="payslip-print-header">
+              <div className="payslip-brand">
+                <img src="/brand/logo.svg" alt="شعار شركة الفارس" />
+                <div><strong>الفارس</strong><span>للتجارة واستيراد الأدوات المنزلية</span></div>
+              </div>
+              <div className="payslip-title">
+                <h2>قسيمة راتب</h2>
+                <p>بيان تفصيلي بالاستحقاق والصرف</p>
+              </div>
+            </header>
+
+            <section className="payslip-identity-grid">
+              <div><span>اسم العامل</span><strong>{payslipItem.employeeName}</strong></div>
+              <div><span>كود العامل</span><strong>{payslipItem.employeeCode}</strong></div>
+              <div><span>فترة الاستحقاق</span><strong>{formatDate(details.startsOn)} – {formatDate(details.endsOn)}</strong></div>
+              <div><span>حالة الفترة</span><strong>{STATUS_LABELS[details.status]}</strong></div>
+            </section>
+
+            <section className="payslip-section">
+              <h3>تفاصيل الأجر والخصومات</h3>
+              <div className="payslip-lines-table">
+                <div className="payslip-line-heading"><span>البيان</span><span>القيمة</span></div>
+                {payslipItem.lines.filter(line => line.direction === "addsToEmployeeBalance").map(line => (
+                  <div className="payslip-line-row" key={line.id}>
+                    <span><strong>{LINE_LABELS[line.type]}</strong><small>{line.description}</small></span>
+                    <b>{money(line.amount)}</b>
+                  </div>
+                ))}
+                <div className="payslip-line-row payslip-line-total"><strong>إجمالي الأجور والإضافات</strong><b>{money(payslipItem.grossEarnings)}</b></div>
+                {payslipItem.lines.filter(line => line.direction === "reducesEmployeeBalance").map(line => (
+                  <div className="payslip-line-row" key={line.id}>
+                    <span><strong>{LINE_LABELS[line.type]}</strong><small>{line.description}</small></span>
+                    <b className="payslip-deduction">{money(line.amount)}</b>
+                  </div>
+                ))}
+                <div className="payslip-line-row payslip-line-total"><strong>إجمالي الخصومات</strong><b>{money(payslipItem.totalDeductions)}</b></div>
+              </div>
+            </section>
+
+            <section className="payslip-balance-grid">
+              <div><span>صافي المستحق</span><strong>{money(payslipItem.netPayable)}</strong></div>
+              <div><span>إجمالي المدفوع</span><strong>{money(payslipItem.paidAmount)}</strong></div>
+              <div><span>الرصيد المتبقي</span><strong>{money(payslipItem.balanceDue)}</strong></div>
+            </section>
+
+            <section className="payslip-section">
+              <h3>سجل الدفعات</h3>
+              {payslipItem.payments.length === 0 ? (
+                <p className="payslip-empty">لم يتم تسجيل دفعات لهذه القسيمة حتى الآن.</p>
+              ) : (
+                <div className="payslip-lines-table">
+                  <div className="payslip-payment-heading">
+                    <span>تاريخ الصرف</span><span>طريقة الدفع</span><span>المرجع</span><span>المبلغ</span>
+                  </div>
+                  {payslipItem.payments.map(payment => (
+                    <div className="payslip-payment-row" key={payment.id}>
+                      <span>{formatDateTime(payment.paidAtUtc)}</span>
+                      <span>{methodLabel(payment.paymentMethod)}</span>
+                      <span>{payment.referenceNumber || "—"}</span>
+                      <strong>{money(payment.amount)}</strong>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+
+            <footer className="payslip-signatures">
+              <div><span>توقيع العامل</span><i /></div>
+              <div><span>اعتماد المسؤول</span><i /></div>
+              <small>تم إنشاء هذه القسيمة من نظام إدارة العاملين والمرتبات.</small>
+            </footer>
+          </article>
+        </div>
       )}
 
       {paymentItem && (
