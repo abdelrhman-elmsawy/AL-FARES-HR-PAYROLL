@@ -140,7 +140,7 @@ public sealed class PayrollCalculationServiceTests
             [rule],
             sessions: [session]);
 
-        Assert.Equal(600m, result.Totals.GrossEarnings);
+        Assert.Equal(100m, result.Totals.GrossEarnings);
         Assert.Equal(20m, result.Totals.TotalDeductions);
         Assert.Equal(80m, result.Totals.NetPayable);
     }
@@ -236,7 +236,7 @@ public sealed class PayrollCalculationServiceTests
             [rule],
             transactions: [original, reversal]);
 
-        Assert.Equal(100m, result.Totals.GrossEarnings);
+        Assert.Equal(600m, result.Totals.GrossEarnings);
         Assert.Equal(500m, result.Totals.TotalDeductions);
         Assert.Equal(600m, result.Lines.Where(line =>
             line.Direction == TransactionDirection.AddsToEmployeeBalance)
