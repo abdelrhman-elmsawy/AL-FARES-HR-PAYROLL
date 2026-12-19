@@ -142,6 +142,38 @@ jobs:
             http://127.0.0.1:5087/api/employees > /tmp/al-fares-employees-after-create.json
           test "$(jq 'length' /tmp/al-fares-employees-after-create.json)" -eq 1
 
+          CAIRO_TODAY="$(TZ=Africa/Cairo date +%F)"
+          CAIRO_DOW="$(TZ=Africa/Cairo date +%w)"
+          cat > /tmp/al-fares-shift.json <<JSON
+          {
+            "code": "CI-DAY",
+            "name": "وردية اختبار التكامل",
+            "startTime": "00:00:00",
+            "endTime": "23:59:00",
+            "expectedPaidHours": 8,
+            "isOvernight": false,
+            "effectiveFrom": "$CAIRO_TODAY",
+            "effectiveTo": null
+          }
+          JSON
+
+          shift_status="$(curl --silent --output /tmp/al-fares-shift-created.json --write-out '%{http_code}' -X POST \
+            -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
+            --data @/tmp/al-fares-shift.json http://127.0.0.1:5087/api/settings/shifts)"
+          if [ "$shift_status" != "201" ]; then
+            cat /tmp/al-fares-shift-created.json
+            cat /tmp/al-fares-api.log
+            exit 1
+          fi
+          shift_id="$(jq -r '.id' /tmp/al-fares-shift-created.json)"
+
+          jq -n --arg date "$CAIRO_TODAY" --arg shift "$shift_id" --argjson current "$CAIRO_DOW" \
+            '{effectiveFrom:$date,days:[range(0;7) as $day | {dayOfWeek:$day,isWorkDay:($day==$current),workShiftId:(if $day==$current then $shift else null end)}]}' \
+            > /tmp/al-fares-company-schedule.json
+          schedule_status="$(curl --silent --output /tmp/al-fares-schedule-save.json --write-out '%{http_code}' -X PUT \
+            -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
+            --data @/tmp/al-fares-company-schedule.json http://127.0.0.1:5087/api/settings/company-work-schedule)"
+          test "$schedule_status" = "204"
           pin_status="$(curl --silent --output /tmp/al-fares-pin.json --write-out '%{http_code}' \
             -X PUT -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
             -d '{"pin":"741925"}' \
