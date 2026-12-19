@@ -178,10 +178,19 @@ public static class WorkScheduleEndpoints
                     .OrderByDescending(item => item.EffectiveFrom)
                     .FirstOrDefaultAsync(cancellationToken);
 
+                var nextSchedule = await db.CompanyWorkSchedules
+                    .Where(item => item.CompanyId == companyId
+                        && item.DayOfWeek == day.DayOfWeek
+                        && item.EffectiveFrom > request.EffectiveFrom)
+                    .OrderBy(item => item.EffectiveFrom)
+                    .FirstOrDefaultAsync(cancellationToken);
+                var effectiveTo = nextSchedule?.EffectiveFrom.AddDays(-1);
+
                 if (existing is not null && existing.EffectiveFrom == request.EffectiveFrom)
                 {
                     existing.IsWorkDay = day.IsWorkDay;
                     existing.WorkShiftId = day.IsWorkDay ? day.WorkShiftId : null;
+                    existing.EffectiveTo = effectiveTo;
                     continue;
                 }
 
@@ -197,7 +206,7 @@ public static class WorkScheduleEndpoints
                     WorkShiftId = day.IsWorkDay ? day.WorkShiftId : null,
                     IsWorkDay = day.IsWorkDay,
                     EffectiveFrom = request.EffectiveFrom,
-                    EffectiveTo = null
+                    EffectiveTo = effectiveTo
                 });
             }
 
@@ -322,6 +331,14 @@ public static class WorkScheduleEndpoints
                 var endTime = day.IsRestDay ? new TimeOnly(17, 0) : shift?.EndTime ?? day.EndTime!.Value;
                 var paidHours = day.IsRestDay ? 8m : shift?.ExpectedPaidHours ?? day.ExpectedPaidHours!.Value;
 
+                var nextSchedule = await db.EmployeeWorkSchedules
+                    .Where(item => item.EmployeeId == employeeId
+                        && item.DayOfWeek == day.DayOfWeek
+                        && item.EffectiveFrom > request.EffectiveFrom)
+                    .OrderBy(item => item.EffectiveFrom)
+                    .FirstOrDefaultAsync(cancellationToken);
+                var effectiveTo = nextSchedule?.EffectiveFrom.AddDays(-1);
+
                 if (existing is not null && existing.EffectiveFrom == request.EffectiveFrom)
                 {
                     existing.IsRestDay = day.IsRestDay;
@@ -329,6 +346,7 @@ public static class WorkScheduleEndpoints
                     existing.StartTime = startTime;
                     existing.EndTime = endTime;
                     existing.ExpectedPaidHours = paidHours;
+                    existing.EffectiveTo = effectiveTo;
                     continue;
                 }
 
@@ -346,7 +364,8 @@ public static class WorkScheduleEndpoints
                     StartTime = startTime,
                     EndTime = endTime,
                     ExpectedPaidHours = paidHours,
-                    EffectiveFrom = request.EffectiveFrom
+                    EffectiveFrom = request.EffectiveFrom,
+                    EffectiveTo = effectiveTo
                 });
             }
 
