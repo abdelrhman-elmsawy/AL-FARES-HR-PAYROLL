@@ -4,6 +4,7 @@ using AlFares.Api.Data;
 using AlFares.Api.Domain;
 using AlFares.Api.Services;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 
 namespace AlFares.Api.Endpoints;
 
@@ -150,6 +151,12 @@ public static class EmployeeEndpoints
                 Status = EmploymentStatus.Active
             };
 
+            if (request.EffectiveFrom < request.HireDate)
+                return Results.ValidationProblem(new Dictionary<string, string[]>
+                {
+                    ["effectiveFrom"] = ["تاريخ سريان سياسة الأجر لا يمكن أن يسبق تاريخ تعيين العامل."]
+                });
+
             var salaryRule = new EmployeeSalaryRule
             {
                 Id = Guid.NewGuid(),
@@ -208,10 +215,16 @@ public static class EmployeeEndpoints
                 await db.SaveChangesAsync(cancellationToken);
                 await transaction.CommitAsync(cancellationToken);
             }
-            catch (DbUpdateException)
+            catch (DbUpdateException exception) when (
+                exception.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
             {
                 await transaction.RollbackAsync(cancellationToken);
-                return Results.Conflict(new { message = "تعذر حفظ العامل. تحقق من كود العامل وحاول مرة أخرى." });
+                return Results.Conflict(new { message = "كود العامل مستخدم بالفعل." });
+            }
+            catch
+            {
+                await transaction.RollbackAsync(cancellationToken);
+                throw;
             }
 
             return Results.Created(
