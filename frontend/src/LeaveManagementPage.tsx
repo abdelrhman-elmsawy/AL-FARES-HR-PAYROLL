@@ -1,5 +1,5 @@
 import { FormEvent, useCallback, useEffect, useState } from "react";
-import { CalendarDays, Check, Plus, RefreshCw, ShieldCheck, UserRound, X } from "lucide-react";
+import { CalendarDays, Check, Plus, RefreshCw, ShieldCheck, X } from "lucide-react";
 import { ApiError, apiRequest, Employee } from "./api";
 
 type LeaveType = {
