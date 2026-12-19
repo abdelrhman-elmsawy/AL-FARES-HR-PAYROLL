@@ -147,7 +147,11 @@ export default function App() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [query, setQuery] = useState("");
   const canViewStaffOperations = session?.user.roles.some(role => ["Manager", "Accountant", "Supervisor"].includes(role)) ?? false;
-  const visibleNavigation = navigation.filter(item => !["employeeSchedules", "leaves", "overtime", "finance"].includes(item.id) || canViewStaffOperations || canViewStaffOperations);
+  const canViewFinance = session?.user.roles.some(role => ["Manager", "Accountant"].includes(role)) ?? false;
+  const visibleNavigation = navigation.filter(item => {
+    if (item.id === "finance") return canViewFinance;
+    return !["employeeSchedules", "leaves", "overtime"].includes(item.id) || canViewStaffOperations;
+  });
   const current = visibleNavigation.find((item) => item.id === active) ?? navigation[0];
   const grouped = useMemo(() => {
     const filtered = visibleNavigation.filter((item) => item.label.includes(query.trim()));

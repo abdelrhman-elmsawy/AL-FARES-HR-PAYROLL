@@ -72,7 +72,7 @@ public static class FinancialEndpoints
 
             return Results.Ok(records);
         })
-        .RequireAuthorization(policy => policy.RequireRole(AppRoles.Manager, AppRoles.Accountant, AppRoles.Supervisor))
+        .RequireAuthorization(policy => policy.RequireRole(AppRoles.Manager, AppRoles.Accountant))
         .WithName("ListFinancialTransactions");
 
         group.MapGet("/summary", async (
@@ -128,7 +128,7 @@ public static class FinancialEndpoints
                 decimal.Round(additions - deductions, 2, MidpointRounding.AwayFromZero),
                 pendingCount));
         })
-        .RequireAuthorization(policy => policy.RequireRole(AppRoles.Manager, AppRoles.Accountant, AppRoles.Supervisor))
+        .RequireAuthorization(policy => policy.RequireRole(AppRoles.Manager, AppRoles.Accountant))
         .WithName("GetFinancialSummary");
 
         group.MapPost("/transactions", async (
