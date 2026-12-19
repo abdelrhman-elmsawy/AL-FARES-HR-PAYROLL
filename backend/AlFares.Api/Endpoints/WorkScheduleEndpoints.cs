@@ -270,7 +270,7 @@ public static class WorkScheduleEndpoints
                 || !TryGetActorId(principal, out var actorId))
                 return Results.Unauthorized();
 
-            var errors = ValidateWeek(request.Days, allowCustomTimes: true);
+            var errors = ValidateEmployeeWeek(request.Days);
             if (errors.Count > 0)
                 return Results.ValidationProblem(errors);
 
@@ -367,9 +367,28 @@ public static class WorkScheduleEndpoints
         return endpoints;
     }
 
+    private static Dictionary<string, string[]> ValidateEmployeeWeek(
+        IReadOnlyList<EmployeeScheduleDayRequest>? days)
+    {
+        var errors = new Dictionary<string, string[]>();
+        if (days is null || days.Count != 7 || days.Select(day => day.DayOfWeek).Distinct().Count() != 7
+            || days.Any(day => day.DayOfWeek is < 0 or > 6))
+        {
+            errors["days"] = ["يجب إرسال سبعة أيام مختلفة من الأسبوع (0 إلى 6)."];
+            return errors;
+        }
+
+        foreach (var day in days)
+        {
+            if (day.IsRestDay && day.WorkShiftId is not null)
+                errors[$"days[{day.DayOfWeek}].workShiftId"] = ["يوم الراحة لا يحتاج إلى وردية."];
+        }
+
+        return errors;
+    }
+
     private static Dictionary<string, string[]> ValidateWeek(
-        IReadOnlyList<ScheduleDayRequest>? days,
-        bool allowCustomTimes = false)
+        IReadOnlyList<ScheduleDayRequest>? days)
     {
         var errors = new Dictionary<string, string[]>();
         if (days is null || days.Count != 7 || days.Select(day => day.DayOfWeek).Distinct().Count() != 7
