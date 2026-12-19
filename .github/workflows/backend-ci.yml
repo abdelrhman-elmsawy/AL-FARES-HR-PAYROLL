@@ -142,12 +142,18 @@ jobs:
             http://127.0.0.1:5087/api/employees > /tmp/al-fares-employees-after-create.json
           test "$(jq 'length' /tmp/al-fares-employees-after-create.json)" -eq 1
 
-          curl --silent --show-error --fail -X PUT \
-            -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
-            -d '{"pin":"315802"}' \
-            "http://127.0.0.1:5087/api/employees/$employee_id/attendance-pin"
+          pin_status="$(curl --silent --output /tmp/al-fares-pin.json --write-out '%{http_code}' \
+            -X PUT -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
+            -d '{"pin":"741925"}' \
+            "http://127.0.0.1:5087/api/employees/$employee_id/attendance-pin")"
+          if [ "$pin_status" != "204" ]; then
+            echo "PIN endpoint returned HTTP $pin_status"
+            cat /tmp/al-fares-pin.json
+            cat /tmp/al-fares-api.log
+            exit 1
+          fi
 
-          shared_request='{"employeeCode":"CI-EMP-001","pin":"315802"}'
+          shared_request='{"employeeCode":"CI-EMP-001","pin":"741925"}'
           check_in_status="$(curl --silent --output /tmp/al-fares-check-in.json --write-out '%{http_code}' \
             -X POST -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
             -d "$shared_request" http://127.0.0.1:5087/api/attendance/shared/check-in)"
