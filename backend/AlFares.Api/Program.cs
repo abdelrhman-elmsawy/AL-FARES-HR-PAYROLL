@@ -223,6 +223,7 @@ app.MapGet("/api/auth/me", async (
 
 app.MapEmployeeEndpoints();
 app.MapAttendanceEndpoints();
+app.MapWorkScheduleEndpoints();
 
 if (databaseConfigured)
     await BootstrapIdentityAsync(app.Services, app.Configuration);
