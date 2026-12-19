@@ -21,6 +21,8 @@ jobs:
         with:
           dotnet-version: 10.0.x
       - name: Restore
-        run: dotnet restore backend/AlFares.Api/AlFares.Api.csproj
+        run: dotnet restore backend/AlFares.Tests/AlFares.Tests.csproj
       - name: Build
-        run: dotnet build backend/AlFares.Api/AlFares.Api.csproj --no-restore --configuration Release
+        run: dotnet build backend/AlFares.Tests/AlFares.Tests.csproj --no-restore --configuration Release
+      - name: Test
+        run: dotnet test backend/AlFares.Tests/AlFares.Tests.csproj --no-build --configuration Release --logger "console;verbosity=normal"
