@@ -11,6 +11,7 @@ import SchedulesPage from "./SchedulesPage";
 import EmployeeSchedulesPage from "./EmployeeSchedulesPage";
 import LeaveManagementPage from "./LeaveManagementPage";
 import OvertimePage from "./OvertimePage";
+import FinancePage from "./FinancePage";
 import LoginPage from "./LoginPage";
 import { LoginResponse } from "./api";
 
@@ -146,7 +147,7 @@ export default function App() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [query, setQuery] = useState("");
   const canViewStaffOperations = session?.user.roles.some(role => ["Manager", "Accountant", "Supervisor"].includes(role)) ?? false;
-  const visibleNavigation = navigation.filter(item => !["employeeSchedules", "leaves", "overtime"].includes(item.id) || canViewStaffOperations);
+  const visibleNavigation = navigation.filter(item => !["employeeSchedules", "leaves", "overtime", "finance"].includes(item.id) || canViewStaffOperations || canViewStaffOperations);
   const current = visibleNavigation.find((item) => item.id === active) ?? navigation[0];
   const grouped = useMemo(() => {
     const filtered = visibleNavigation.filter((item) => item.label.includes(query.trim()));
@@ -214,6 +215,7 @@ export default function App() {
           {active === "employeeSchedules" && <EmployeeSchedulesPage token={session.accessToken} canManage={canManageEmployees} />}
           {active === "leaves" && <LeaveManagementPage token={session.accessToken} canCreate={canManageEmployees || session.user.roles.includes("Supervisor")} canReview={canManageEmployees} />}
           {active === "overtime" && <OvertimePage token={session.accessToken} canCreate={canManageEmployees || session.user.roles.includes("Supervisor")} canReview={canManageEmployees} />}
+          {active === "finance" && <FinancePage token={session.accessToken} canCreate={canManageEmployees || session.user.roles.includes("Accountant")} canReview={canManageEmployees} />}
           {active === "attendance" && <AttendancePage
             token={session.accessToken}
             canRecord={session.user.roles.includes("Manager") || session.user.roles.includes("Supervisor")}
@@ -222,7 +224,7 @@ export default function App() {
             token={session.accessToken}
             canManage={session.user.roles.includes("Manager")}
           />}
-          {!["overview", "employees", "employeeSchedules", "leaves", "overtime", "attendance", "settings"].includes(active) && <SectionPlaceholder section={current.id} />}
+          {!["overview", "employees", "employeeSchedules", "leaves", "overtime", "finance", "attendance", "settings"].includes(active) && <SectionPlaceholder section={current.id} />}
           <footer className="footer"><span>© {new Date().getFullYear()} شركة الفارس</span><span>نظام إدارة العاملين والمرتبات <b>•</b> الإصدار التأسيسي</span></footer>
         </div>
       </main>
