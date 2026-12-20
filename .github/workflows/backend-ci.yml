@@ -599,9 +599,10 @@ jobs:
           payroll_period_id="$(jq -r '.id' /tmp/al-fares-payroll-period.json)"
           test -n "$payroll_period_id" && test "$payroll_period_id" != "null"
           jq -e '.status == "draft" and .startsOn != null and .endsOn != null' /tmp/al-fares-payroll-period.json
+          jq -n --arg date "$work_date" '{startsOn:$date,endsOn:$date}' > /tmp/al-fares-overlapping-payroll-period-request.json
           overlapping_payroll_period_status="$(curl --silent --output /tmp/al-fares-overlapping-payroll-period.json --write-out '%{http_code}' -X POST \
             -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
-            -d "{\\"startsOn\\":\\"$work_date\\",\\"endsOn\\":\\"$work_date\\"}" \
+            --data @/tmp/al-fares-overlapping-payroll-period-request.json \
             http://127.0.0.1:5087/api/payroll/periods)"
           test "$overlapping_payroll_period_status" = "409"
 
