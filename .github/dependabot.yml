@@ -1,0 +1,86 @@
+version: 2
+
+updates:
+  # Root npm workspace: Dependabot discovers the frontend workspace from package.json.
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "tuesday"
+      time: "07:00"
+      timezone: "Africa/Cairo"
+    open-pull-requests-limit: 5
+    groups:
+      npm-production:
+        dependency-type: "production"
+        update-types:
+          - "minor"
+          - "patch"
+      npm-development:
+        dependency-type: "development"
+        update-types:
+          - "minor"
+          - "patch"
+    commit-message:
+      prefix: "chore(deps)"
+      include: "scope"
+
+  # ASP.NET Core API dependencies.
+  - package-ecosystem: "nuget"
+    directory: "/backend/AlFares.Api"
+    schedule:
+      interval: "weekly"
+      day: "tuesday"
+      time: "07:15"
+      timezone: "Africa/Cairo"
+    open-pull-requests-limit: 5
+    groups:
+      nuget-non-major:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+    commit-message:
+      prefix: "chore(deps)"
+      include: "scope"
+
+  # .NET test project dependencies.
+  - package-ecosystem: "nuget"
+    directory: "/backend/AlFares.Tests"
+    schedule:
+      interval: "weekly"
+      day: "tuesday"
+      time: "07:30"
+      timezone: "Africa/Cairo"
+    open-pull-requests-limit: 5
+    groups:
+      nuget-non-major:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+    commit-message:
+      prefix: "chore(deps)"
+      include: "scope"
+
+  # GitHub Actions used by the repository workflows.
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "tuesday"
+      time: "07:45"
+      timezone: "Africa/Cairo"
+    open-pull-requests-limit: 5
+    groups:
+      github-actions-non-major:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+    commit-message:
+      prefix: "ci(deps)"
+      include: "scope"
