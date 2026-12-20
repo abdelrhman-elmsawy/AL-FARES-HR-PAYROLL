@@ -184,6 +184,7 @@ CREATE TABLE IF NOT EXISTS financial_transactions (
 );
 CREATE INDEX IF NOT EXISTS "IX_financial_transactions_EmployeeId_TransactionDateUtc" ON financial_transactions ("EmployeeId", "TransactionDateUtc");
 CREATE UNIQUE INDEX IF NOT EXISTS "IX_financial_transactions_IdempotencyKey" ON financial_transactions ("IdempotencyKey") WHERE "IdempotencyKey" IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS "IX_financial_transactions_ReversesTransactionId" ON financial_transactions ("ReversesTransactionId") WHERE "ReversesTransactionId" IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS payroll_periods (
     "Id" uuid PRIMARY KEY,
