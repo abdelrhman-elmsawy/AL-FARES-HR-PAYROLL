@@ -43,7 +43,7 @@ jobs:
           VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL || 'https://al-fares-hr-payroll.flyasp.net' }}
         run: npm --workspace frontend run build -- --base="/${GITHUB_REPOSITORY#*/}/"
       - name: Configure GitHub Pages
-        uses: actions/configure-pages@v5
+        uses: actions/configure-pages@v6
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:
