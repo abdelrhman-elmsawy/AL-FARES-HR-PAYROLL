@@ -600,6 +600,15 @@ jobs:
           jq -e --arg id "$overtime_request_id" --arg employee "$employee_id" \
             'any(.[]; .id == $id and .employeeId == $employee) and all(.[]; .employeeId == $employee)' \
             /tmp/al-fares-employee-overtime-list.json
+          long_overtime_notes="$(head -c 1001 /dev/zero | tr '\0' 'x')"
+          jq -n --arg notes "$long_overtime_notes" '{decision:"approved",approvedHours:1,notes:$notes}' \
+            > /tmp/al-fares-long-overtime-notes.json
+          long_overtime_notes_status="$(curl --silent --output /tmp/al-fares-long-overtime-notes-result.json --write-out '%{http_code}' -X POST \
+            -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
+            --data @/tmp/al-fares-long-overtime-notes.json \
+            "http://127.0.0.1:5087/api/overtime/requests/$overtime_request_id/review")"
+          test "$long_overtime_notes_status" = "400"
+
           overtime_review_request='{"decision":"approved","approvedHours":1,"notes":"CI manager approval"}'
           curl --silent --output /tmp/al-fares-overtime-review-one.json --write-out '%{http_code}' -X POST \
             -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
