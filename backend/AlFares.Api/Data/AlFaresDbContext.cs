@@ -253,6 +253,8 @@ public sealed class AlFaresDbContext(DbContextOptions<AlFaresDbContext> options)
             entity.Property(x => x.IdempotencyKey).HasMaxLength(100);
             entity.HasIndex(x => new { x.EmployeeId, x.TransactionDateUtc });
             entity.HasIndex(x => x.IdempotencyKey).IsUnique().HasFilter("\"IdempotencyKey\" IS NOT NULL");
+            entity.HasIndex(x => x.ReversesTransactionId).IsUnique()
+                .HasFilter("\"ReversesTransactionId\" IS NOT NULL");
             entity.HasOne(x => x.Employee).WithMany(x => x.FinancialTransactions)
                 .HasForeignKey(x => x.EmployeeId).OnDelete(DeleteBehavior.Restrict);
             entity.HasOne<FinancialTransaction>().WithMany()
