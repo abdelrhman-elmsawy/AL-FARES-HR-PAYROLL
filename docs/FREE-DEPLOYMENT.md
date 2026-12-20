@@ -55,6 +55,16 @@ The first startup applies `backend/database/001_initial_schema.sql` only when th
 
 After the first successful initialization, the same setting can remain `true`: later starts detect the existing schema and skip the SQL. This is a one-time baseline initializer, not a replacement for versioned migrations when the schema changes in future commits.
 
+### Versioned database upgrades
+
+The baseline initializer does **not** apply later migrations. For an existing database, apply the additive scripts below to the MonsterASP PostgreSQL database, in order, **before** publishing backend code that depends on them:
+
+1. `backend/database/002_financial_reversal_uniqueness.sql` — adds a unique guard so one financial transaction can be reversed only once. It stops without changing data if duplicate reversals already exist.
+2. `backend/database/003_attendance_overtime_active_uniqueness.sql` — adds guards for one open break and one pending/approved overtime request per attendance session. It stops if legacy duplicates already exist.
+3. `backend/database/004_payroll_payment_idempotency.sql` — adds the nullable payment retry key and its unique partial index; existing payment rows are preserved.
+
+Run each script separately in pgAdmin/psql after taking a database backup and confirming you are connected to the intended database. These scripts do not delete or rewrite employee, attendance, finance, or payroll records. **Do not run `001_initial_schema.sql` over an existing database.** Deploy the matching application commit only after all three scripts complete successfully.
+
 Never put secrets in `.env.example`, GitHub variables, source code, or commits. Enter them only in the MonsterASP control panel.
 
 ## 4. Enable HTTPS for the API
