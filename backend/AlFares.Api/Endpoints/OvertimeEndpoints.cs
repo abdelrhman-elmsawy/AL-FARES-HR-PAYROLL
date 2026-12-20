@@ -3,6 +3,7 @@ using System.Text.Json;
 using AlFares.Api.Data;
 using AlFares.Api.Domain;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 
 namespace AlFares.Api.Endpoints;
 
@@ -119,7 +120,20 @@ public static class OvertimeEndpoints
                 AfterJson = JsonSerializer.Serialize(new { record.AttendanceSessionId, record.RequestedHours,
                     record.CalculationMode, record.AppliedRate, record.AppliedMultiplier, record.Status })
             });
-            await db.SaveChangesAsync(cancellationToken);
+            try
+            {
+                await db.SaveChangesAsync(cancellationToken);
+            }
+            catch (DbUpdateException exception) when (
+                exception.InnerException is PostgresException
+                {
+                    SqlState: PostgresErrorCodes.UniqueViolation,
+                    ConstraintName: "IX_overtime_records_OneActivePerSession"
+                })
+            {
+                return Results.Conflict(new { message = "يوجد طلب إضافي معلّق أو معتمد لهذا السجل." });
+            }
+
             return Results.Created($"/api/overtime/records/{record.Id}",
                 new { record.Id, status = record.Status, record.RequestedHours });
         })
