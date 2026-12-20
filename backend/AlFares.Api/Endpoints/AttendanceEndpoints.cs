@@ -72,7 +72,16 @@ public static class AttendanceEndpoints
                 Reason = "Manager set or reset the shared-device attendance PIN."
             });
 
-            await db.SaveChangesAsync(cancellationToken);
+            try
+            {
+                await db.SaveChangesAsync(cancellationToken);
+            }
+            catch (Exception exception) when (
+                PostgresErrorHelper.HasError(exception, PostgresErrorCodes.UniqueViolation))
+            {
+                return Results.Conflict(new { message = "تم إعداد الرقم السري لهذا العامل بالتزامن؛ حدّث السجل قبل المتابعة." });
+            }
+
             return Results.NoContent();
         }).WithName("SetEmployeeAttendancePin");
 
