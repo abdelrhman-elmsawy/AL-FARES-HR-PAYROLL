@@ -10,6 +10,45 @@ auth=(-H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json")
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
+# Two simultaneous identical creates must produce one ledger row and one idempotent replay.
+jq -n --arg employee "$EMPLOYEE_ID" --arg date "$TODAY" \
+  '{employeeId:$employee,type:"adjustment",direction:"addsToEmployeeBalance",amount:17,transactionDate:$date,description:"CI concurrent idempotency test",idempotencyKey:"ci-finance-concurrent-001"}' \
+  > "$tmp/concurrent-adjustment.json"
+
+curl --silent --output "$tmp/concurrent-one.json" --write-out '%{http_code}' -X POST \
+  "${auth[@]}" --data @"$tmp/concurrent-adjustment.json" "$API_BASE/api/finance/transactions" \
+  > "$tmp/concurrent-one.status" &
+first_create_pid=$!
+curl --silent --output "$tmp/concurrent-two.json" --write-out '%{http_code}' -X POST \
+  "${auth[@]}" --data @"$tmp/concurrent-adjustment.json" "$API_BASE/api/finance/transactions" \
+  > "$tmp/concurrent-two.status" &
+second_create_pid=$!
+wait "$first_create_pid"
+wait "$second_create_pid"
+
+first_create_status="$(cat "$tmp/concurrent-one.status")"
+second_create_status="$(cat "$tmp/concurrent-two.status")"
+if ! { [ "$first_create_status" = "201" ] && [ "$second_create_status" = "200" ]; } \
+  && ! { [ "$first_create_status" = "200" ] && [ "$second_create_status" = "201" ]; }; then
+  echo "Concurrent idempotent creates returned HTTP $first_create_status and $second_create_status"
+  cat "$tmp/concurrent-one.json" "$tmp/concurrent-two.json"
+  exit 1
+fi
+
+if [ "$first_create_status" = "201" ]; then
+  concurrent_adjustment_id="$(jq -r '.id' "$tmp/concurrent-one.json")"
+else
+  concurrent_adjustment_id="$(jq -r '.id' "$tmp/concurrent-two.json")"
+fi
+test -n "$concurrent_adjustment_id" && test "$concurrent_adjustment_id" != "null"
+jq -e --arg id "$concurrent_adjustment_id" '.id == $id' "$tmp/concurrent-one.json" "$tmp/concurrent-two.json"
+
+status="$(curl --silent --output "$tmp/concurrent-adjustment-rejected.json" --write-out '%{http_code}' -X POST \
+  "${auth[@]}" -d '{"decision":"rejected","notes":"CI concurrency cleanup"}' \
+  "$API_BASE/api/finance/transactions/$concurrent_adjustment_id/review")"
+test "$status" = "200"
+jq -e '.status == "rejected"' "$tmp/concurrent-adjustment-rejected.json"
+
 jq -n --arg employee "$EMPLOYEE_ID" --arg date "$TODAY" \
   '{employeeId:$employee,type:"advance",amount:500,transactionDate:$date,description:"CI advance ledger test",idempotencyKey:"ci-finance-advance-001"}' \
   > "$tmp/advance.json"
