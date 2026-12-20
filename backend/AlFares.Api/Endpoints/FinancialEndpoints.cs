@@ -156,6 +156,12 @@ public static class FinancialEndpoints
             if (request.Type is FinancialTransactionType.Reversal)
                 return Results.ValidationProblem(new Dictionary<string, string[]> { ["type"] = ["لا يمكن إنشاء حركة عكسية يدويًا؛ استخدم إجراء عكس الحركة المعتمدة."] });
 
+            if (request.Direction.HasValue && !Enum.IsDefined(request.Direction.Value))
+                return Results.ValidationProblem(new Dictionary<string, string[]>
+                {
+                    ["direction"] = ["اتجاه الحركة غير صحيح."]
+                });
+
             var direction = ResolveDirection(request.Type, request.Direction);
             if (direction is null)
                 return Results.ValidationProblem(new Dictionary<string, string[]> { ["direction"] = ["التسوية اليدوية تتطلب تحديد اتجاه الحركة."] });
