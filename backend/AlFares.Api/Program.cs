@@ -91,16 +91,35 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
                 }
 
                 var presentedStamp = principal?.FindFirstValue("security_stamp");
+                var presentedCompanyId = principal?.FindFirstValue("company_id");
+                var presentedEmployeeId = principal?.FindFirstValue("employee_id");
                 var db = context.HttpContext.RequestServices.GetRequiredService<AlFaresDbContext>();
                 var account = await db.Users.AsNoTracking()
                     .Where(user => user.Id == userId)
-                    .Select(user => new { user.IsActive, user.SecurityStamp })
+                    .Select(user => new
+                    {
+                        user.IsActive,
+                        user.SecurityStamp,
+                        user.CompanyId,
+                        user.EmployeeId
+                    })
                     .SingleOrDefaultAsync(context.HttpContext.RequestAborted);
+
+                var companyClaimMatches = Guid.TryParse(presentedCompanyId, out var tokenCompanyId)
+                    && account is not null
+                    && tokenCompanyId == account.CompanyId;
+                var employeeClaimMatches = account is not null
+                    && (account.EmployeeId is null
+                        ? string.IsNullOrWhiteSpace(presentedEmployeeId)
+                        : Guid.TryParse(presentedEmployeeId, out var tokenEmployeeId)
+                            && tokenEmployeeId == account.EmployeeId.Value);
 
                 if (account is null
                     || !account.IsActive
                     || string.IsNullOrWhiteSpace(presentedStamp)
-                    || !string.Equals(account.SecurityStamp, presentedStamp, StringComparison.Ordinal))
+                    || !string.Equals(account.SecurityStamp, presentedStamp, StringComparison.Ordinal)
+                    || !companyClaimMatches
+                    || !employeeClaimMatches)
                 {
                     context.Fail("The account is inactive or its security credentials have changed.");
                 }
