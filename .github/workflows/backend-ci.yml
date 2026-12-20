@@ -247,14 +247,31 @@ jobs:
           jq -n --arg employee "$employee_id" --arg type "$leave_type_id" --arg date "$TODAY" \
             '{employeeId:$employee,leaveTypeId:$type,startsOn:$date,endsOn:$date,reason:"CI leave approval test"}' \
             > /tmp/al-fares-leave-request.json
-          leave_request_status="$(curl --silent --output /tmp/al-fares-leave-created.json --write-out '%{http_code}' -X POST \
+          curl --silent --output /tmp/al-fares-leave-created-one.json --write-out '%{http_code}' -X POST \
             -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
-            --data @/tmp/al-fares-leave-request.json http://127.0.0.1:5087/api/leaves/requests)"
-          if [ "$leave_request_status" != "201" ]; then
-            echo "Leave request returned HTTP $leave_request_status"
-            cat /tmp/al-fares-leave-created.json
+            --data @/tmp/al-fares-leave-request.json http://127.0.0.1:5087/api/leaves/requests \
+            > /tmp/al-fares-leave-created-one.status &
+          leave_create_one_pid=$!
+          curl --silent --output /tmp/al-fares-leave-created-two.json --write-out '%{http_code}' -X POST \
+            -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
+            --data @/tmp/al-fares-leave-request.json http://127.0.0.1:5087/api/leaves/requests \
+            > /tmp/al-fares-leave-created-two.status &
+          leave_create_two_pid=$!
+          wait "$leave_create_one_pid"
+          wait "$leave_create_two_pid"
+          leave_create_one_status="$(cat /tmp/al-fares-leave-created-one.status)"
+          leave_create_two_status="$(cat /tmp/al-fares-leave-created-two.status)"
+          if ! { [ "$leave_create_one_status" = "201" ] && [ "$leave_create_two_status" = "409" ]; } \
+            && ! { [ "$leave_create_one_status" = "409" ] && [ "$leave_create_two_status" = "201" ]; }; then
+            echo "Concurrent leave requests returned HTTP $leave_create_one_status and $leave_create_two_status"
+            cat /tmp/al-fares-leave-created-one.json /tmp/al-fares-leave-created-two.json
             cat /tmp/al-fares-api.log
             exit 1
+          fi
+          if [ "$leave_create_one_status" = "201" ]; then
+            cp /tmp/al-fares-leave-created-one.json /tmp/al-fares-leave-created.json
+          else
+            cp /tmp/al-fares-leave-created-two.json /tmp/al-fares-leave-created.json
           fi
           leave_request_id="$(jq -r '.id' /tmp/al-fares-leave-created.json)"
           test -n "$leave_request_id" && test "$leave_request_id" != "null"
