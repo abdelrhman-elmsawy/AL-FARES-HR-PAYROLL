@@ -517,12 +517,12 @@ public static class AttendanceEndpoints
                 PostgresErrorHelper.HasError(
                     exception, PostgresErrorCodes.UniqueViolation, "IX_break_records_OneOpenPerSession"))
             {
-                await transaction.RollbackAsync(cancellationToken);
+                await PostgresErrorHelper.SafeRollbackAsync(transaction);
                 return Results.Conflict(new { message = "يوجد خروج مفتوح بالفعل لهذه الجلسة؛ سجّل العودة أولاً." });
             }
             catch (Exception exception) when (PostgresErrorHelper.HasError(exception, "40001"))
             {
-                await transaction.RollbackAsync(cancellationToken);
+                await PostgresErrorHelper.SafeRollbackAsync(transaction);
                 return Results.Conflict(new { message = "تغيرت حالة جلسة الحضور بالتزامن؛ حدّث السجل وحاول مرة أخرى." });
             }
 
@@ -587,7 +587,7 @@ public static class AttendanceEndpoints
             }
             catch (Exception exception) when (PostgresErrorHelper.HasError(exception, "40001"))
             {
-                await transaction.RollbackAsync(cancellationToken);
+                await PostgresErrorHelper.SafeRollbackAsync(transaction);
                 return Results.Conflict(new { message = "تم إنهاء الاستراحة بالتزامن؛ حدّث السجل قبل المتابعة." });
             }
 
@@ -887,7 +887,7 @@ public static class AttendanceEndpoints
         }
         catch (Exception exception) when (PostgresErrorHelper.HasError(exception, "40001"))
         {
-            await transaction.RollbackAsync(cancellationToken);
+            await PostgresErrorHelper.SafeRollbackAsync(transaction);
             return Results.Conflict(new { message = "تم تسجيل الانصراف بالتزامن؛ حدّث السجل قبل المتابعة." });
         }
 
