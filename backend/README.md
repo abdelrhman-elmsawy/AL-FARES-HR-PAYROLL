@@ -5,12 +5,16 @@ ASP.NET Core Web API targeting .NET 10 with Entity Framework Core, ASP.NET Ident
 ## Implemented
 - `GET /health` and `GET /health/database`.
 - ASP.NET Identity users and roles: Manager, Accountant, Supervisor, Employee.
-- JWT login at `POST /api/auth/login` and current user at `GET /api/auth/me`.
-- Password policy, temporary account lockout, and IP-based login rate limit.
+- JWT login, current-user lookup, password changes, temporary account lockout, and IP-based login rate limiting.
 - One-time bootstrap of the first manager when `Bootstrap:ManagerUsername` and `Bootstrap:ManagerPassword` are provided and no users exist.
-- Company-scoped employee list and details.
-- Manager-only employee creation, including effective-dated wage policy validation and audit logging.
-- EF Core domain model for employee compensation, work schedules, attendance sessions/events, breaks, finance transactions, payroll snapshots/lines, payments, allocations, and audit logs.
+- Company-scoped employee management and employee self-service account controls.
+- Attendance check-in/out, shared-device PIN, breaks, daily attendance and attendance reporting.
+- Work shifts, company weekly schedules, employee schedule overrides, and effective-dated shift changes.
+- Leave types and requests with manager review; overtime requests with review and payroll integration.
+- Financial transactions with approval, summaries, reversal, and audit logging.
+- Payroll period creation, calculation, approval, employee payslips, and full or partial payment allocation.
+- Frontend reports for attendance, financial transactions and payroll periods, with CSV export.
+- Opt-in baseline-schema initialization for a completely empty PostgreSQL database. It refuses partially populated schemas and is not a replacement for versioned migrations.
 
 ## Configure
 
@@ -46,15 +50,17 @@ dotnet restore .\AlFares.Api\AlFares.Api.csproj
 dotnet run --project .\AlFares.Api\AlFares.Api.csproj
 ```
 
-## API routes
+## API route groups
 
-- `POST /api/auth/login`
-- `GET /api/auth/me`
-- `GET /api/employees` (Manager, Accountant, Supervisor)
-- `GET /api/employees/{id}` (Manager, Accountant)
-- `POST /api/employees` (Manager only)
-- `GET /health`
-- `GET /health/database`
+- `/api/auth/*`: login, current user, and password change.
+- `/api/employees/*`: company-scoped employee management, account administration, employee self-service, and work schedules.
+- `/api/attendance/*`: check-in/out, breaks, daily attendance, and attendance reports.
+- `/api/settings/*`: work shifts and company schedules.
+- `/api/leaves/*`: leave types, requests, and manager review.
+- `/api/overtime/*`: overtime requests and manager review.
+- `/api/finance/*`: financial transactions, summaries, review, and reversal.
+- `/api/payroll/*`: periods, calculation, approval, payment allocation, and employee payslips.
+- `GET /health` and `GET /health/database`.
 
 ## Database schema
 
