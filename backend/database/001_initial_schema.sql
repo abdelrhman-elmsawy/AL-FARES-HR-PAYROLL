@@ -232,9 +232,11 @@ CREATE TABLE IF NOT EXISTS employee_payments (
     "Amount" numeric(12,2) NOT NULL CHECK ("Amount" > 0),
     "PaidAtUtc" timestamptz NOT NULL,
     "PaymentMethod" varchar(40) NOT NULL DEFAULT 'Cash',
-    "ReferenceNumber" varchar(100)
+    "ReferenceNumber" varchar(100),
+    "IdempotencyKey" varchar(100)
 );
 CREATE INDEX IF NOT EXISTS "IX_employee_payments_EmployeeId_PaidAtUtc" ON employee_payments ("EmployeeId", "PaidAtUtc");
+CREATE UNIQUE INDEX IF NOT EXISTS "IX_employee_payments_IdempotencyKey" ON employee_payments ("IdempotencyKey") WHERE "IdempotencyKey" IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS payment_allocations (
     "Id" uuid PRIMARY KEY,
