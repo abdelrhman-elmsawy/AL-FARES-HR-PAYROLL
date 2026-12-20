@@ -532,11 +532,33 @@ jobs:
           jq -e --arg id "$overtime_request_id" --arg employee "$employee_id" \
             'any(.[]; .id == $id and .employeeId == $employee) and all(.[]; .employeeId == $employee)' \
             /tmp/al-fares-employee-overtime-list.json
-          overtime_review_status="$(curl --silent --output /tmp/al-fares-overtime-approved.json --write-out '%{http_code}' -X POST \
+          overtime_review_request='{"decision":"approved","approvedHours":1,"notes":"CI manager approval"}'
+          curl --silent --output /tmp/al-fares-overtime-review-one.json --write-out '%{http_code}' -X POST \
             -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
-            -d '{"decision":"approved","approvedHours":1,"notes":"CI manager approval"}' \
-            "http://127.0.0.1:5087/api/overtime/requests/$overtime_request_id/review")"
-          test "$overtime_review_status" = "200"
+            -d "$overtime_review_request" "http://127.0.0.1:5087/api/overtime/requests/$overtime_request_id/review" \
+            > /tmp/al-fares-overtime-review-one.status &
+          overtime_review_one_pid=$!
+          curl --silent --output /tmp/al-fares-overtime-review-two.json --write-out '%{http_code}' -X POST \
+            -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
+            -d "$overtime_review_request" "http://127.0.0.1:5087/api/overtime/requests/$overtime_request_id/review" \
+            > /tmp/al-fares-overtime-review-two.status &
+          overtime_review_two_pid=$!
+          wait "$overtime_review_one_pid"
+          wait "$overtime_review_two_pid"
+          overtime_review_one_status="$(cat /tmp/al-fares-overtime-review-one.status)"
+          overtime_review_two_status="$(cat /tmp/al-fares-overtime-review-two.status)"
+          if ! { [ "$overtime_review_one_status" = "200" ] && [ "$overtime_review_two_status" = "409" ]; } \
+            && ! { [ "$overtime_review_one_status" = "409" ] && [ "$overtime_review_two_status" = "200" ]; }; then
+            echo "Concurrent overtime reviews returned HTTP $overtime_review_one_status and $overtime_review_two_status"
+            cat /tmp/al-fares-overtime-review-one.json /tmp/al-fares-overtime-review-two.json
+            cat /tmp/al-fares-api.log
+            exit 1
+          fi
+          if [ "$overtime_review_one_status" = "200" ]; then
+            cp /tmp/al-fares-overtime-review-one.json /tmp/al-fares-overtime-approved.json
+          else
+            cp /tmp/al-fares-overtime-review-two.json /tmp/al-fares-overtime-approved.json
+          fi
           jq -e '.status == "approved" and .approvedAmount == 75' /tmp/al-fares-overtime-approved.json
 
           attendance_report_status="$(curl --silent --output /tmp/al-fares-attendance-report.json --write-out '%{http_code}' \
@@ -577,6 +599,11 @@ jobs:
           payroll_period_id="$(jq -r '.id' /tmp/al-fares-payroll-period.json)"
           test -n "$payroll_period_id" && test "$payroll_period_id" != "null"
           jq -e '.status == "draft" and .startsOn != null and .endsOn != null' /tmp/al-fares-payroll-period.json
+          overlapping_payroll_period_status="$(curl --silent --output /tmp/al-fares-overlapping-payroll-period.json --write-out '%{http_code}' -X POST \
+            -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
+            -d "{\\"startsOn\\":\\"$work_date\\",\\"endsOn\\":\\"$work_date\\"}" \
+            http://127.0.0.1:5087/api/payroll/periods)"
+          test "$overlapping_payroll_period_status" = "409"
 
           payroll_calculate_status="$(curl --silent --output /tmp/al-fares-payroll-calculated.json --write-out '%{http_code}' \
             -X POST -H "Authorization: Bearer $token" \
