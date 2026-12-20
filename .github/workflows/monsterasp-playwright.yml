@@ -41,3 +41,12 @@ jobs:
           FRONTEND_URL: https://abdelrhman-elmsawy.github.io/AL-FARES-HR-PAYROLL/
           API_BASE_URL: https://al-fares-hr-payroll.flyasp.net
         run: node .github/scripts/monsterasp-smoke.mjs
+
+      - name: Upload frontend failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-frontend-diagnostics
+          path: playwright-frontend-failure.png
+          if-no-files-found: ignore
+          retention-days: 7
