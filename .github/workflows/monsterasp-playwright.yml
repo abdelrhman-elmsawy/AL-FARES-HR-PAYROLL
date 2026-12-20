@@ -7,9 +7,12 @@ on:
   push:
     branches: [main]
     paths:
+      - "backend/**"
+      - "frontend/**"
+      - "package.json"
+      - "package-lock.json"
       - ".github/scripts/monsterasp-smoke.mjs"
       - ".github/workflows/monsterasp-playwright.yml"
-      - "frontend/vite.config.ts"
 
 permissions:
   contents: read
