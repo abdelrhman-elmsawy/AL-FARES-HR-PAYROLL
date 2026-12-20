@@ -189,6 +189,9 @@ public static class LeaveEndpoints
                     ["leaveTypeId"] = ["نوع الإجازة غير موجود أو غير مفعّل."]
                 });
 
+            await using var createTransaction = await db.Database.BeginTransactionAsync(
+                IsolationLevel.Serializable, cancellationToken);
+
             var overlaps = await db.LeaveRequests.AnyAsync(item =>
                 item.EmployeeId == employee.Id
                 && (item.Status == LeaveRequestStatus.Pending || item.Status == LeaveRequestStatus.Approved)
@@ -231,7 +234,17 @@ public static class LeaveEndpoints
                 })
             });
 
-            await db.SaveChangesAsync(cancellationToken);
+            try
+            {
+                await db.SaveChangesAsync(cancellationToken);
+                await createTransaction.CommitAsync(cancellationToken);
+            }
+            catch (Exception exception) when (PostgresErrorHelper.HasError(exception, "40001"))
+            {
+                await createTransaction.RollbackAsync(cancellationToken);
+                return Results.Conflict(new { message = "يوجد طلب إجازة متداخل تم تسجيله بالتزامن؛ حدّث الطلبات وحاول مرة أخرى." });
+            }
+
             return Results.Created(
                 $"/api/leaves/requests/{leaveRequest.Id}",
                 new LeaveRequestCreated(leaveRequest.Id, leaveRequest.Status));
