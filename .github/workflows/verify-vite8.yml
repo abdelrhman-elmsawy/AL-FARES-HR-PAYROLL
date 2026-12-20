@@ -33,15 +33,7 @@ jobs:
       - name: Verify clean install
         run: npm ci --no-audit --no-fund
       - name: Verify Vite and React plugin versions
-        run: |
-          node <<'NODE'
-          const path = require("node:path");
-          const { createRequire } = require("node:module");
-          const requireFrontend = createRequire(path.resolve("frontend/package.json"));
-          for (const name of ["vite", "@vitejs/plugin-react"]) {
-            console.log(name, requireFrontend(name + "/package.json").version);
-          }
-          NODE
+        run: npm ls vite @vitejs/plugin-react --workspace frontend --depth=0
       - name: Typecheck and production build
         run: |
           npm run typecheck
