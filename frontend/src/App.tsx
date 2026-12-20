@@ -157,7 +157,9 @@ export default function App() {
   const canViewMyPayslips = session?.user.roles.includes("Employee") ?? false;
   const canAccessInternalApp = canViewStaffOperations || canViewFinance;
   const visibleNavigation = navigation.filter(item => {
-    if (!canAccessInternalApp && item.id !== "overview" && item.id !== "myPayslips") return false;
+    if (!canAccessInternalApp
+      && !["overview", "myPayslips"].includes(item.id)
+      && !(canViewMyPayslips && ["leaves", "overtime"].includes(item.id))) return false;
     if (item.id === "myPayslips") return canViewMyPayslips;
     if (item.id === "employees") return canViewStaffOperations;
     if (item.id === "finance") return canViewFinance;

@@ -243,3 +243,6 @@
   body.employee-payslip-print-mode .employee-own-payslip-document{width:100%!important;max-width:none!important;min-height:0!important;margin:0!important;padding:0!important;box-shadow:none!important;border:0!important}
   body.employee-payslip-print-mode .employee-own-payslip-document *{break-inside:avoid}
 }
+
+
+.report-filters{display:grid;grid-template-columns:minmax(170px,1.1fr) repeat(2,minmax(140px,.8fr)) auto;align-items:end;gap:13px}.report-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.report-results-panel{padding:0;overflow:hidden}.report-results-panel .table-wrap{padding-bottom:2px}@media(max-width:900px){.report-filters{grid-template-columns:repeat(2,minmax(0,1fr))}.report-actions{grid-column:1/-1}.report-actions button{flex:1}}@media(max-width:420px){.report-filters{grid-template-columns:1fr}.report-actions{grid-column:auto;flex-direction:column}.report-actions button{width:100%}}

@@ -115,8 +115,8 @@ jobs:
             "graceMinutes": 0,
             "absenceDeductionMode": "recordOnly",
             "absenceDeductionRate": null,
-            "overtimeMode": "unpaid",
-            "overtimeRate": null,
+            "overtimeMode": "standardHourly",
+            "overtimeRate": 75,
             "overtimeMultiplier": null,
             "lunchIsPaid": false,
             "personalPermissionIsPaid": false,
@@ -208,6 +208,34 @@ jobs:
           curl --silent --show-error --fail -H "Authorization: Bearer $token" \
             http://127.0.0.1:5087/api/leaves/types > /tmp/al-fares-leave-types.json
           jq -e --arg id "$leave_type_id" 'any(.[]; .id == $id and .isPaid == true)' /tmp/al-fares-leave-types.json
+
+          # Employee self-service must ignore a forged employee ID and return only their own requests.
+          curl --silent --show-error --fail -H "Authorization: Bearer $employee_token" \
+            http://127.0.0.1:5087/api/leaves/types > /tmp/al-fares-employee-leave-types.json
+          jq -e --arg id "$leave_type_id" 'any(.[]; .id == $id)' /tmp/al-fares-employee-leave-types.json
+          SELF_LEAVE_DATE="$(date -d "$TODAY +2 days" +%F)"
+          jq -n --arg fakeEmployee "00000000-0000-0000-0000-000000000000" --arg type "$leave_type_id" --arg date "$SELF_LEAVE_DATE" \
+            '{employeeId:$fakeEmployee,leaveTypeId:$type,startsOn:$date,endsOn:$date,reason:"CI employee self-service request"}' \
+            > /tmp/al-fares-employee-self-leave.json
+          self_leave_status="$(curl --silent --output /tmp/al-fares-employee-self-leave-result.json --write-out '%{http_code}' -X POST \
+            -H "Authorization: Bearer $employee_token" -H "Content-Type: application/json" \
+            --data @/tmp/al-fares-employee-self-leave.json http://127.0.0.1:5087/api/leaves/requests)"
+          if [ "$self_leave_status" != "201" ]; then
+            echo "Employee self-service leave returned HTTP $self_leave_status"
+            cat /tmp/al-fares-employee-self-leave-result.json
+            cat /tmp/al-fares-api.log
+            exit 1
+          fi
+          self_leave_id="$(jq -r '.id' /tmp/al-fares-employee-self-leave-result.json)"
+          curl --silent --show-error --fail -H "Authorization: Bearer $employee_token" \
+            http://127.0.0.1:5087/api/leaves/requests > /tmp/al-fares-employee-leave-requests.json
+          jq -e --arg id "$self_leave_id" --arg employee "$employee_id" \
+            'any(.[]; .id == $id and .employeeId == $employee) and all(.[]; .employeeId == $employee)' \
+            /tmp/al-fares-employee-leave-requests.json
+          employee_leave_type_create_status="$(curl --silent --output /tmp/al-fares-employee-leave-type-denied.json --write-out '%{http_code}' -X POST \
+            -H "Authorization: Bearer $employee_token" -H "Content-Type: application/json" \
+            -d '{"name":"غير مسموح","isPaid":false}' http://127.0.0.1:5087/api/leaves/types)"
+          test "$employee_leave_type_create_status" = "403"
 
           jq -n --arg employee "$employee_id" --arg type "$leave_type_id" --arg date "$TODAY" \
             '{employeeId:$employee,leaveTypeId:$type,startsOn:$date,endsOn:$date,reason:"CI leave approval test"}' \
@@ -316,6 +344,10 @@ jobs:
             -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
             --data @/tmp/al-fares-company-schedule.json http://127.0.0.1:5087/api/settings/company-work-schedule)"
           test "$schedule_status" = "204"
+          shift_disable_status="$(curl --silent --output /tmp/al-fares-shift-disable.json --write-out '%{http_code}' -X PUT \
+            -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
+            -d '{"isActive":false}' "http://127.0.0.1:5087/api/settings/shifts/$shift_id/status")"
+          test "$shift_disable_status" = "409"
 
           jq -n --arg date "$CAIRO_TODAY" --arg shift "$shift_id" --argjson current "$CAIRO_DOW" \
             '{effectiveFrom:$date,days:[range(0;7) as $day | {dayOfWeek:$day,isRestDay:($day!=$current),workShiftId:(if $day==$current then $shift else null end)}]}' \
@@ -400,6 +432,44 @@ jobs:
             "http://127.0.0.1:5087/api/attendance/daily?workDate=$work_date" \
             > /tmp/al-fares-daily-attendance.json
           jq -e '.sessions | length == 1 and .[0].checkOutUtc != null' /tmp/al-fares-daily-attendance.json
+
+          # Employee can read their own attendance and submit an overtime request only for that session.
+          curl --silent --show-error --fail -H "Authorization: Bearer $employee_token" \
+            http://127.0.0.1:5087/api/attendance/me > /tmp/al-fares-employee-today.json
+          jq -e --arg employee "$employee_id" '.employeeId == $employee and .checkOutUtc != null' /tmp/al-fares-employee-today.json
+          overtime_request_status="$(curl --silent --output /tmp/al-fares-employee-overtime-created.json --write-out '%{http_code}' -X POST \
+            -H "Authorization: Bearer $employee_token" -H "Content-Type: application/json" \
+            -d '{"requestedHours":1,"reason":"CI employee self-service overtime"}' \
+            "http://127.0.0.1:5087/api/overtime/sessions/$session_id/requests")"
+          if [ "$overtime_request_status" != "201" ]; then
+            echo "Employee self-service overtime returned HTTP $overtime_request_status"
+            cat /tmp/al-fares-employee-overtime-created.json
+            cat /tmp/al-fares-api.log
+            exit 1
+          fi
+          overtime_request_id="$(jq -r '.id' /tmp/al-fares-employee-overtime-created.json)"
+          curl --silent --show-error --fail -H "Authorization: Bearer $employee_token" \
+            "http://127.0.0.1:5087/api/overtime/records?from=$work_date&to=$work_date" > /tmp/al-fares-employee-overtime-list.json
+          jq -e --arg id "$overtime_request_id" --arg employee "$employee_id" \
+            'any(.[]; .id == $id and .employeeId == $employee) and all(.[]; .employeeId == $employee)' \
+            /tmp/al-fares-employee-overtime-list.json
+          overtime_review_status="$(curl --silent --output /tmp/al-fares-overtime-approved.json --write-out '%{http_code}' -X POST \
+            -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
+            -d '{"decision":"approved","approvedHours":1,"notes":"CI manager approval"}' \
+            "http://127.0.0.1:5087/api/overtime/requests/$overtime_request_id/review")"
+          test "$overtime_review_status" = "200"
+          jq -e '.status == "approved" and .approvedAmount == 75' /tmp/al-fares-overtime-approved.json
+
+          attendance_report_status="$(curl --silent --output /tmp/al-fares-attendance-report.json --write-out '%{http_code}' \
+            -H "Authorization: Bearer $token" \
+            "http://127.0.0.1:5087/api/attendance/report?from=$work_date&to=$work_date")"
+          test "$attendance_report_status" = "200"
+          jq -e 'length == 1 and .[0].employeeCode == "CI-EMP-001" and .[0].checkOutUtc != null' \
+            /tmp/al-fares-attendance-report.json
+          employee_daily_attendance_status="$(curl --silent --output /tmp/al-fares-employee-daily-denied.json --write-out '%{http_code}' \
+            -H "Authorization: Bearer $employee_token" \
+            "http://127.0.0.1:5087/api/attendance/daily?workDate=$work_date")"
+          test "$employee_daily_attendance_status" = "403"
 
           duplicate_checkout_status="$(curl --silent --output /tmp/al-fares-duplicate-checkout.json --write-out '%{http_code}' -X POST \
             -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
