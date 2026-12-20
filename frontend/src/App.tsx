@@ -204,6 +204,46 @@ function Dashboard({ token, employeeMode, canViewFinance, canViewStaff, onNaviga
   </>;
 }
 
+function PasswordSettings({ token }: { token: string }) {
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault(); setError(""); setNotice("");
+    if (newPassword !== confirmPassword) { setError("كلمة المرور الجديدة وتأكيدها غير متطابقين."); return; }
+    setSaving(true);
+    try {
+      await apiRequest<void>("/api/auth/change-password", token, {
+        method: "POST", body: JSON.stringify({ currentPassword, newPassword })
+      });
+      setCurrentPassword(""); setNewPassword(""); setConfirmPassword("");
+      setNotice("تم تغيير كلمة المرور بنجاح. استخدم الكلمة الجديدة عند تسجيل الدخول القادم.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "تعذر تغيير كلمة المرور.");
+    } finally { setSaving(false); }
+  }
+
+  return <section className="panel account-security-panel">
+    <div className="panel-heading"><div><h3>أمان الحساب</h3><p>غيّر كلمة مرور حسابك الإداري ولا تشاركها مع أي شخص.</p></div><ShieldCheck size={20} className="panel-muted-icon" /></div>
+    <form className="break-form account-password-form" onSubmit={submit}>
+      <label htmlFor="current-password">كلمة المرور الحالية</label>
+      <input id="current-password" type="password" autoComplete="current-password" value={currentPassword} onChange={event => setCurrentPassword(event.target.value)} required />
+      <label htmlFor="new-password">كلمة المرور الجديدة</label>
+      <input id="new-password" type="password" autoComplete="new-password" minLength={12} value={newPassword} onChange={event => setNewPassword(event.target.value)} required />
+      <small>استخدم 12 حرفاً على الأقل مع حروف وأرقام ورموز.</small>
+      <label htmlFor="confirm-new-password">تأكيد كلمة المرور الجديدة</label>
+      <input id="confirm-new-password" type="password" autoComplete="new-password" minLength={12} value={confirmPassword} onChange={event => setConfirmPassword(event.target.value)} required />
+      {error && <div className="inline-error" role="alert">{error}</div>}
+      {notice && <div className="inline-success" role="status">{notice}</div>}
+      <button className="primary-button" type="submit" disabled={saving}>{saving ? "جارٍ تغيير كلمة المرور..." : "تغيير كلمة المرور"}</button>
+    </form>
+  </section>;
+}
+
 function SectionPlaceholder({ section }: { section: Section }) {
   const descriptions: Record<Section, string> = {
     overview: "", employees: "", employeeSchedules: "", leaves: "", overtime: "",
@@ -344,10 +384,10 @@ export default function App() {
             token={session.accessToken}
             canRecord={session.user.roles.includes("Manager") || session.user.roles.includes("Supervisor")}
           />}
-          {active === "settings" && <SchedulesPage
+          {active === "settings" && <><SchedulesPage
             token={session.accessToken}
             canManage={session.user.roles.includes("Manager")}
-          />}
+          /><PasswordSettings token={session.accessToken} /></>}
           {!["overview", "employees", "employeeSchedules", "leaves", "overtime", "payroll", "myPayslips", "finance", "reports", "attendance", "breaks", "settings"].includes(active) && <SectionPlaceholder section={current.id} />}
           <footer className="footer"><span>© {new Date().getFullYear()} شركة الفارس</span><span>نظام إدارة العاملين والمرتبات</span><span className="developer-credit">تطوير وبرمجة: <a href="https://abdelrhman-elmsawy.github.io/" target="_blank" rel="noreferrer">Abdelrhman Elmsawy</a></span></footer>
         </div>
