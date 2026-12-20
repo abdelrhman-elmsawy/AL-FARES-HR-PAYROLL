@@ -186,6 +186,119 @@ else
         .WithName("DatabaseHealthCheck").WithTags("System");
 }
 
+if (databaseConfigured)
+{
+    app.MapGet("/health/schema", async (
+        AlFaresDbContext db,
+        CancellationToken cancellationToken) =>
+    {
+        await db.Database.OpenConnectionAsync(cancellationToken);
+        try
+        {
+            var connection = db.Database.GetDbConnection();
+            await using var command = connection.CreateCommand();
+            command.CommandText = """
+                SELECT
+                    EXISTS (
+                        SELECT 1
+                        FROM pg_class index_class
+                        JOIN pg_namespace index_schema ON index_schema.oid = index_class.relnamespace
+                        JOIN pg_index index_info ON index_info.indexrelid = index_class.oid
+                        JOIN pg_class table_class ON table_class.oid = index_info.indrelid
+                        WHERE index_schema.nspname = 'public'
+                          AND index_class.relname = 'IX_financial_transactions_ReversesTransactionId'
+                          AND table_class.relname = 'financial_transactions'
+                          AND index_info.indisunique
+                          AND index_info.indisvalid
+                    ),
+                    EXISTS (
+                        SELECT 1
+                        FROM pg_class index_class
+                        JOIN pg_namespace index_schema ON index_schema.oid = index_class.relnamespace
+                        JOIN pg_index index_info ON index_info.indexrelid = index_class.oid
+                        JOIN pg_class table_class ON table_class.oid = index_info.indrelid
+                        WHERE index_schema.nspname = 'public'
+                          AND index_class.relname = 'IX_break_records_OneOpenPerSession'
+                          AND table_class.relname = 'break_records'
+                          AND index_info.indisunique
+                          AND index_info.indisvalid
+                    ),
+                    EXISTS (
+                        SELECT 1
+                        FROM pg_class index_class
+                        JOIN pg_namespace index_schema ON index_schema.oid = index_class.relnamespace
+                        JOIN pg_index index_info ON index_info.indexrelid = index_class.oid
+                        JOIN pg_class table_class ON table_class.oid = index_info.indrelid
+                        WHERE index_schema.nspname = 'public'
+                          AND index_class.relname = 'IX_overtime_records_OneActivePerSession'
+                          AND table_class.relname = 'overtime_records'
+                          AND index_info.indisunique
+                          AND index_info.indisvalid
+                    ),
+                    EXISTS (
+                        SELECT 1
+                        FROM pg_class index_class
+                        JOIN pg_namespace index_schema ON index_schema.oid = index_class.relnamespace
+                        JOIN pg_index index_info ON index_info.indexrelid = index_class.oid
+                        JOIN pg_class table_class ON table_class.oid = index_info.indrelid
+                        WHERE index_schema.nspname = 'public'
+                          AND index_class.relname = 'IX_employee_payments_IdempotencyKey'
+                          AND table_class.relname = 'employee_payments'
+                          AND index_info.indisunique
+                          AND index_info.indisvalid
+                    ),
+                    EXISTS (
+                        SELECT 1
+                        FROM information_schema.columns
+                        WHERE table_schema = 'public'
+                          AND table_name = 'employee_payments'
+                          AND column_name = 'IdempotencyKey'
+                          AND data_type = 'character varying'
+                          AND character_maximum_length = 100
+                    );
+                """;
+
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            if (!await reader.ReadAsync(cancellationToken))
+            {
+                return Results.Problem(
+                    title: "Database schema check failed",
+                    detail: "The schema compatibility query returned no result.",
+                    statusCode: StatusCodes.Status503ServiceUnavailable);
+            }
+
+            var missing = new List<string>();
+            if (!reader.GetBoolean(0))
+                missing.Add("financial reversal unique index");
+            if (!reader.GetBoolean(1))
+                missing.Add("one-open-break unique index");
+            if (!reader.GetBoolean(2))
+                missing.Add("one-active-overtime unique index");
+            if (!reader.GetBoolean(3))
+                missing.Add("payroll idempotency unique index");
+            if (!reader.GetBoolean(4))
+                missing.Add("employee_payments.IdempotencyKey varchar(100)");
+
+            return missing.Count == 0
+                ? Results.Ok(new { status = "compatible", schema = "AlFares PostgreSQL upgrades 002-004" })
+                : Results.Json(
+                    new { status = "incompatible", missing },
+                    statusCode: StatusCodes.Status503ServiceUnavailable);
+        }
+        finally
+        {
+            await db.Database.CloseConnectionAsync();
+        }
+    }).WithName("DatabaseSchemaHealthCheck").WithTags("System");
+}
+else
+{
+    app.MapGet("/health/schema", () => Results.Json(
+        new { status = "not_configured", schema = "AlFares PostgreSQL upgrades 002-004" },
+        statusCode: StatusCodes.Status503ServiceUnavailable))
+        .WithName("DatabaseSchemaHealthCheck").WithTags("System");
+}
+
 app.MapPost("/api/auth/login", async (
     LoginRequest request,
     UserManager<AppUser> userManager,
