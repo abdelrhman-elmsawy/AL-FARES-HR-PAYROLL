@@ -679,7 +679,7 @@ jobs:
 
           first_payment_status="$(curl --silent --output /tmp/al-fares-payroll-payment-one.json --write-out '%{http_code}' -X POST \
             -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
-            -d '{"amount":10,"paymentMethod":"cash","referenceNumber":"CI-PAY-001"}' \
+            -d '{"amount":10,"paymentMethod":"cash","referenceNumber":"CI-PAY-001","idempotencyKey":"CI-PAY-001-KEY"}' \
             "http://127.0.0.1:5087/api/payroll/periods/$payroll_period_id/items/$payroll_item_id/payments")"
           if [ "$first_payment_status" != "201" ]; then
             echo "Partial payroll payment returned HTTP $first_payment_status"
@@ -691,6 +691,20 @@ jobs:
             /tmp/al-fares-payroll-payment-one.json
 
           payroll_payment_id="$(jq -r '.id' /tmp/al-fares-payroll-payment-one.json)"
+
+          replay_payment_status="$(curl --silent --output /tmp/al-fares-payroll-payment-replay.json --write-out '%{http_code}' -X POST \
+            -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
+            -d '{"amount":10,"paymentMethod":"cash","referenceNumber":"CI-PAY-001","idempotencyKey":"CI-PAY-001-KEY"}' \
+            "http://127.0.0.1:5087/api/payroll/periods/$payroll_period_id/items/$payroll_item_id/payments")"
+          test "$replay_payment_status" = "200"
+          jq -e --arg id "$payroll_payment_id" '.id == $id and .totalPaidAmount == 10 and .balanceDue > 0' \
+            /tmp/al-fares-payroll-payment-replay.json
+
+          curl --silent --show-error --fail -H "Authorization: Bearer $token" \
+            "http://127.0.0.1:5087/api/payroll/periods/$payroll_period_id" \
+            > /tmp/al-fares-payroll-after-payment-replay.json
+          jq -e '.items[0].paidAmount == 10 and (.items[0].payments | length == 1)' \
+            /tmp/al-fares-payroll-after-payment-replay.json
           curl --silent --show-error --fail -H "Authorization: Bearer $token" \
             "http://127.0.0.1:5087/api/payroll/periods/$payroll_period_id/items/$payroll_item_id/payments/$payroll_payment_id" \
             > /tmp/al-fares-payroll-payment-details.json
@@ -712,7 +726,7 @@ jobs:
 
           second_payment_status="$(curl --silent --output /tmp/al-fares-payroll-payment-two.json --write-out '%{http_code}' -X POST \
             -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
-            -d "{\"amount\":$remaining_payroll_balance,\"paymentMethod\":\"bankTransfer\",\"referenceNumber\":\"CI-PAY-002\"}" \
+            -d "$(jq -cn --argjson amount "$remaining_payroll_balance" '{amount:$amount,paymentMethod:"bankTransfer",referenceNumber:"CI-PAY-002",idempotencyKey:"CI-PAY-002-KEY"}')" \
             "http://127.0.0.1:5087/api/payroll/periods/$payroll_period_id/items/$payroll_item_id/payments")"
           if [ "$second_payment_status" != "201" ]; then
             echo "Final payroll payment returned HTTP $second_payment_status"
