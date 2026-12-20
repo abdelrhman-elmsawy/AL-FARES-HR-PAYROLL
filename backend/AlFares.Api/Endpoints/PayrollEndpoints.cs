@@ -263,19 +263,18 @@ public static class PayrollEndpoints
                 await db.SaveChangesAsync(cancellationToken);
                 await createTransaction.CommitAsync(cancellationToken);
             }
-            catch (DbUpdateException exception) when (
-                exception.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
+            catch (Exception exception) when (
+                PostgresErrorHelper.HasError(exception, PostgresErrorCodes.UniqueViolation))
             {
                 await createTransaction.RollbackAsync(cancellationToken);
                 return Results.Conflict(new { message = "فترة الرواتب موجودة بالفعل لهذه الشركة." });
             }
-            catch (DbUpdateException exception) when (
-                exception.InnerException is PostgresException { SqlState: "40001" })
+            catch (Exception exception) when (PostgresErrorHelper.HasError(exception, "40001"))
             {
                 await createTransaction.RollbackAsync(cancellationToken);
                 return Results.Conflict(new { message = "توجد فترة رواتب متداخلة أُنشئت بالتزامن؛ حدّث الفترات قبل المتابعة." });
             }
-            catch (PostgresException exception) when (exception.SqlState == "40001")
+
             {
                 await createTransaction.RollbackAsync(cancellationToken);
                 return Results.Conflict(new { message = "توجد فترة رواتب متداخلة أُنشئت بالتزامن؛ حدّث الفترات قبل المتابعة." });
@@ -821,13 +820,10 @@ public static class PayrollEndpoints
                 await transaction.RollbackAsync(cancellationToken);
                 return Results.Conflict(new { message = "تم تسجيل دفعة أخرى بالتزامن؛ حدّث الرصيد وحاول مرة أخرى." });
             }
-            catch (DbUpdateException exception) when (
+            catch (Exception exception) when (
                 idempotencyKey is not null
-                && exception.InnerException is PostgresException
-                {
-                    SqlState: PostgresErrorCodes.UniqueViolation,
-                    ConstraintName: "IX_employee_payments_IdempotencyKey"
-                })
+                && PostgresErrorHelper.HasError(
+                    exception, PostgresErrorCodes.UniqueViolation, "IX_employee_payments_IdempotencyKey"))
             {
                 await transaction.RollbackAsync(cancellationToken);
                 return Results.Conflict(new { message = "تم تسجيل دفعة بهذا المفتاح بالتزامن؛ أعد إرسال نفس الطلب لاسترجاع نتيجته." });
