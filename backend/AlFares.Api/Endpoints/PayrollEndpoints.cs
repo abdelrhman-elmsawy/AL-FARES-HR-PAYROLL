@@ -275,11 +275,6 @@ public static class PayrollEndpoints
                 return Results.Conflict(new { message = "توجد فترة رواتب متداخلة أُنشئت بالتزامن؛ حدّث الفترات قبل المتابعة." });
             }
 
-            {
-                await createTransaction.RollbackAsync(cancellationToken);
-                return Results.Conflict(new { message = "توجد فترة رواتب متداخلة أُنشئت بالتزامن؛ حدّث الفترات قبل المتابعة." });
-            }
-
             return Results.Created($"/api/payroll/periods/{period.Id}",
                 new PayrollPeriodCreated(period.Id, period.StartsOn, period.EndsOn, period.Status));
         })
@@ -586,11 +581,6 @@ public static class PayrollEndpoints
                 return Results.Conflict(new { message = "تم اعتماد فترة الرواتب بالتزامن؛ حدّث الفترة قبل المتابعة." });
             }
 
-            {
-                await approvalTransaction.RollbackAsync(cancellationToken);
-                return Results.Conflict(new { message = "تم اعتماد فترة الرواتب بالتزامن؛ حدّث الفترة قبل المتابعة." });
-            }
-
             return Results.Ok(new
             {
                 period.Id,
@@ -825,14 +815,6 @@ public static class PayrollEndpoints
             {
                 await transaction.RollbackAsync(cancellationToken);
                 return Results.Conflict(new { message = "تم تسجيل دفعة بهذا المفتاح بالتزامن؛ أعد إرسال نفس الطلب لاسترجاع نتيجته." });
-            }
-
-            {
-                await transaction.RollbackAsync(cancellationToken);
-                var message = idempotencyKey is null
-                    ? "تم تسجيل دفعة أخرى بالتزامن؛ حدّث الرصيد وحاول مرة أخرى."
-                    : "تعارض طلب الدفعة بالتزامن؛ أعد إرسال نفس الطلب لاسترجاع نتيجته.";
-                return Results.Conflict(new { message });
             }
 
             return Results.Created(
