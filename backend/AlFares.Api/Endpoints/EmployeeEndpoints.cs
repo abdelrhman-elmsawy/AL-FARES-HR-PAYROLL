@@ -5,7 +5,6 @@ using AlFares.Api.Domain;
 using AlFares.Api.Services;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
-using Npgsql;
 
 namespace AlFares.Api.Endpoints;
 
@@ -104,8 +103,8 @@ public static class EmployeeEndpoints
             {
                 createResult = await userManager.CreateAsync(user, request.Password);
             }
-            catch (DbUpdateException exception) when (
-                exception.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
+            catch (Exception exception) when (
+                PostgresErrorHelper.HasError(exception, PostgresErrorCodes.UniqueViolation))
             {
                 return Results.Conflict(new { message = "اسم المستخدم أو ربط حساب العامل مستخدم بالفعل." });
             }
