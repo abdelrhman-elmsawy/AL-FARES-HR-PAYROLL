@@ -490,7 +490,8 @@ public static class WorkScheduleEndpoints
                     return Validation("days", "وقت نهاية الوردية المخصصة يجب أن يكون بعد البداية أو يتم تحديد أنها ليلية.");
             }
 
-            await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+            await using var transaction = await db.Database.BeginTransactionAsync(
+                IsolationLevel.Serializable, cancellationToken);
             foreach (var day in request.Days)
             {
                 var existing = await db.EmployeeWorkSchedules
@@ -555,8 +556,19 @@ public static class WorkScheduleEndpoints
                 AfterJson = System.Text.Json.JsonSerializer.Serialize(request.Days)
             });
 
-            await db.SaveChangesAsync(cancellationToken);
-            await transaction.CommitAsync(cancellationToken);
+            try
+            {
+                await db.SaveChangesAsync(cancellationToken);
+                await transaction.CommitAsync(cancellationToken);
+            }
+            catch (Exception exception) when (
+                PostgresErrorHelper.HasError(exception, "40001")
+                || PostgresErrorHelper.HasError(exception, PostgresErrorCodes.UniqueViolation))
+            {
+                await PostgresErrorHelper.SafeRollbackAsync(transaction);
+                return Results.Conflict(new { message = "تغير جدول الموظف بالتزامن؛ حدّث الجدول وحاول مرة أخرى." });
+            }
+
             return Results.NoContent();
         })
         .RequireAuthorization(policy => policy.RequireRole(AppRoles.Manager))
