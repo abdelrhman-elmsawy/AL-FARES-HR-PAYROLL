@@ -198,7 +198,7 @@ public static class OvertimeEndpoints
             }
             catch (Exception exception) when (PostgresErrorHelper.HasError(exception, "40001"))
             {
-                await reviewTransaction.RollbackAsync(cancellationToken);
+                await PostgresErrorHelper.SafeRollbackAsync(reviewTransaction);
                 return Results.Conflict(new { message = "تمت مراجعة طلب الإضافي بالتزامن؛ حدّث السجل قبل المتابعة." });
             }
 
