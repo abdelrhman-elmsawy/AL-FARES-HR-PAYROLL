@@ -225,6 +225,9 @@ public static class PayrollEndpoints
             if (!companyExists)
                 return Results.Forbid();
 
+            await using var createTransaction = await db.Database.BeginTransactionAsync(
+                IsolationLevel.Serializable, cancellationToken);
+
             var overlapping = await db.PayrollPeriods.AnyAsync(item =>
                 item.CompanyId == companyId
                 && item.Status != PayrollStatus.Cancelled
@@ -258,11 +261,24 @@ public static class PayrollEndpoints
             try
             {
                 await db.SaveChangesAsync(cancellationToken);
+                await createTransaction.CommitAsync(cancellationToken);
             }
             catch (DbUpdateException exception) when (
                 exception.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
             {
+                await createTransaction.RollbackAsync(cancellationToken);
                 return Results.Conflict(new { message = "فترة الرواتب موجودة بالفعل لهذه الشركة." });
+            }
+            catch (DbUpdateException exception) when (
+                exception.InnerException is PostgresException { SqlState: "40001" })
+            {
+                await createTransaction.RollbackAsync(cancellationToken);
+                return Results.Conflict(new { message = "توجد فترة رواتب متداخلة أُنشئت بالتزامن؛ حدّث الفترات قبل المتابعة." });
+            }
+            catch (PostgresException exception) when (exception.SqlState == "40001")
+            {
+                await createTransaction.RollbackAsync(cancellationToken);
+                return Results.Conflict(new { message = "توجد فترة رواتب متداخلة أُنشئت بالتزامن؛ حدّث الفترات قبل المتابعة." });
             }
 
             return Results.Created($"/api/payroll/periods/{period.Id}",
@@ -527,6 +543,9 @@ public static class PayrollEndpoints
                 || !TryActor(principal, out var actorId))
                 return Results.Unauthorized();
 
+            await using var approvalTransaction = await db.Database.BeginTransactionAsync(
+                IsolationLevel.Serializable, cancellationToken);
+
             var period = await db.PayrollPeriods
                 .Include(item => item.Items)
                 .FirstOrDefaultAsync(item => item.Id == periodId && item.CompanyId == companyId,
@@ -557,7 +576,23 @@ public static class PayrollEndpoints
                 })
             });
 
-            await db.SaveChangesAsync(cancellationToken);
+            try
+            {
+                await db.SaveChangesAsync(cancellationToken);
+                await approvalTransaction.CommitAsync(cancellationToken);
+            }
+            catch (DbUpdateException exception) when (
+                exception.InnerException is PostgresException { SqlState: "40001" })
+            {
+                await approvalTransaction.RollbackAsync(cancellationToken);
+                return Results.Conflict(new { message = "تم اعتماد فترة الرواتب بالتزامن؛ حدّث الفترة قبل المتابعة." });
+            }
+            catch (PostgresException exception) when (exception.SqlState == "40001")
+            {
+                await approvalTransaction.RollbackAsync(cancellationToken);
+                return Results.Conflict(new { message = "تم اعتماد فترة الرواتب بالتزامن؛ حدّث الفترة قبل المتابعة." });
+            }
+
             return Results.Ok(new
             {
                 period.Id,
