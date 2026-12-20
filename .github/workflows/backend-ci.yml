@@ -420,6 +420,30 @@ jobs:
             exit 1
           fi
           shift_id="$(jq -r '.id' /tmp/al-fares-shift-created.json)"
+
+          jq '.code = "CI-DUP"' /tmp/al-fares-shift.json > /tmp/al-fares-duplicate-shift.json
+          curl --silent --output /tmp/al-fares-duplicate-shift-one.json --write-out '%{http_code}' -X POST \
+            -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
+            --data @/tmp/al-fares-duplicate-shift.json http://127.0.0.1:5087/api/settings/shifts \
+            > /tmp/al-fares-duplicate-shift-one.status &
+          duplicate_shift_one_pid=$!
+          curl --silent --output /tmp/al-fares-duplicate-shift-two.json --write-out '%{http_code}' -X POST \
+            -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
+            --data @/tmp/al-fares-duplicate-shift.json http://127.0.0.1:5087/api/settings/shifts \
+            > /tmp/al-fares-duplicate-shift-two.status &
+          duplicate_shift_two_pid=$!
+          wait "$duplicate_shift_one_pid"
+          wait "$duplicate_shift_two_pid"
+          duplicate_shift_one_status="$(cat /tmp/al-fares-duplicate-shift-one.status)"
+          duplicate_shift_two_status="$(cat /tmp/al-fares-duplicate-shift-two.status)"
+          if ! { [ "$duplicate_shift_one_status" = "201" ] && [ "$duplicate_shift_two_status" = "409" ]; } \
+            && ! { [ "$duplicate_shift_one_status" = "409" ] && [ "$duplicate_shift_two_status" = "201" ]; }; then
+            echo "Concurrent duplicate shift creates returned HTTP $duplicate_shift_one_status and $duplicate_shift_two_status"
+            cat /tmp/al-fares-duplicate-shift-one.json /tmp/al-fares-duplicate-shift-two.json
+            cat /tmp/al-fares-api.log
+            exit 1
+          fi
+
           shift_update_status="$(curl --silent --output /tmp/al-fares-shift-updated.json --write-out '%{http_code}' -X PUT \
             -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
             -d '{"code":"CI-DAY","name":"وردية اختبار محدثة","startTime":"00:00:00","endTime":"23:59:00","expectedPaidHours":8,"isOvernight":false}' \
