@@ -98,6 +98,40 @@ jobs:
           test -n "$token" && test "$token" != "null"
           jq -e '.user.roles | index("Manager") != null' /tmp/al-fares-login.json
 
+          db_container_id="$(docker ps --filter "ancestor=postgres:16-alpine" --format "{{.ID}}" | head -n 1)"
+          manager_user_id="$(jq -r '.user.id' /tmp/al-fares-login.json)"
+          manager_company_id="$(jq -r '.user.companyId' /tmp/al-fares-login.json)"
+          manager_security_stamp="$(docker exec "$db_container_id" psql -U alfare_app -d alfare_hr -tAc \
+            "SELECT \"SecurityStamp\" FROM \"AspNetUsers\" WHERE \"Id\" = '$manager_user_id'")"
+          JWT_SIGNING_KEY="$(printenv 'Jwt__SigningKey')"
+          test -n "$manager_security_stamp" && test -n "$JWT_SIGNING_KEY"
+
+          base64url() { openssl base64 -A | tr '+/' '-_' | tr -d '='; }
+          create_test_jwt() {
+            local user_id="$1" security_stamp="$2" company_id="$3" role="$4" employee_id="$5"
+            local now header payload unsigned signature
+            now="$(date +%s)"
+            header="$(printf '%s' '{"alg":"HS256","typ":"JWT"}' | base64url)"
+            payload="$(jq -cn \
+              --arg issuer "AlFares.HR" --arg audience "AlFares.HR.Client" \
+              --arg sub "$user_id" --arg stamp "$security_stamp" \
+              --arg company "$company_id" --arg role "$role" --arg employee "$employee_id" \
+              --argjson now "$now" \
+              '{iss:$issuer,aud:$audience,sub:$sub,jti:($sub + "-" + ($now|tostring)),
+                security_stamp:$stamp,company_id:$company,role:$role,
+                nbf:($now-60),exp:($now+600)}
+               + (if $employee == "" then {} else {employee_id:$employee} end)' | base64url)"
+            unsigned="$header.$payload"
+            signature="$(printf '%s' "$unsigned" | openssl dgst -sha256 -hmac "$JWT_SIGNING_KEY" -binary | base64url)"
+            printf '%s.%s' "$unsigned" "$signature"
+          }
+
+          forged_company_token="$(create_test_jwt "$manager_user_id" "$manager_security_stamp" \
+            "00000000-0000-0000-0000-000000000001" "Manager" "")"
+          forged_company_status="$(curl --silent --output /tmp/al-fares-forged-company-token.json --write-out '%{http_code}' \
+            -H "Authorization: Bearer $forged_company_token" http://127.0.0.1:5087/api/employees)"
+          test "$forged_company_status" = "401"
+
           employee_list_status="$(curl --silent --output /tmp/al-fares-employees.json --write-out '%{http_code}' \
             -H "Authorization: Bearer $token" http://127.0.0.1:5087/api/employees)"
           test "$employee_list_status" = "200"
