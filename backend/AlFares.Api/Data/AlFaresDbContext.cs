@@ -212,6 +212,7 @@ public sealed class AlFaresDbContext(DbContextOptions<AlFaresDbContext> options)
             entity.Property(x => x.Reason).HasMaxLength(500);
             entity.HasIndex(x => new { x.AttendanceSessionId, x.StartedAtUtc });
             entity.HasIndex(x => x.AttendanceSessionId).IsUnique()
+                .HasDatabaseName("IX_break_records_OneOpenPerSession")
                 .HasFilter("\"Status\" = 1");
             entity.ToTable(table => table.HasCheckConstraint(
                 "ck_break_record_end_after_start",
@@ -236,6 +237,7 @@ public sealed class AlFaresDbContext(DbContextOptions<AlFaresDbContext> options)
             entity.Property(x => x.Reason).HasMaxLength(1000).IsRequired();
             entity.HasIndex(x => new { x.AttendanceSessionId, x.RequestedAtUtc });
             entity.HasIndex(x => x.AttendanceSessionId).IsUnique()
+                .HasDatabaseName("IX_overtime_records_OneActivePerSession")
                 .HasFilter("\"Status\" IN (1, 2)");
             entity.HasOne(x => x.AttendanceSession).WithMany()
                 .HasForeignKey(x => x.AttendanceSessionId).OnDelete(DeleteBehavior.Restrict);
