@@ -12,5 +12,6 @@ WORKDIR /app
 ENV ASPNETCORE_HTTP_PORTS=8080
 EXPOSE 8080
 COPY --from=build /app/publish .
+COPY backend/database/001_initial_schema.sql ./database/001_initial_schema.sql
 USER $APP_UID
 ENTRYPOINT ["dotnet", "AlFares.Api.dll"]
