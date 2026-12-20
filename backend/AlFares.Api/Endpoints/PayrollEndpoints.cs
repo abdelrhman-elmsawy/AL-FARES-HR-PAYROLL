@@ -266,12 +266,12 @@ public static class PayrollEndpoints
             catch (Exception exception) when (
                 PostgresErrorHelper.HasError(exception, PostgresErrorCodes.UniqueViolation))
             {
-                await createTransaction.RollbackAsync(cancellationToken);
+                await PostgresErrorHelper.SafeRollbackAsync(createTransaction);
                 return Results.Conflict(new { message = "فترة الرواتب موجودة بالفعل لهذه الشركة." });
             }
             catch (Exception exception) when (PostgresErrorHelper.HasError(exception, "40001"))
             {
-                await createTransaction.RollbackAsync(cancellationToken);
+                await PostgresErrorHelper.SafeRollbackAsync(createTransaction);
                 return Results.Conflict(new { message = "توجد فترة رواتب متداخلة أُنشئت بالتزامن؛ حدّث الفترات قبل المتابعة." });
             }
 
@@ -512,7 +512,7 @@ public static class PayrollEndpoints
             catch (Exception exception) when (
                 PostgresErrorHelper.HasError(exception, PostgresErrorCodes.UniqueViolation))
             {
-                await transaction.RollbackAsync(cancellationToken);
+                await PostgresErrorHelper.SafeRollbackAsync(transaction);
                 return Results.Conflict(new { message = "تم حساب فترة الرواتب بالتزامن؛ حدّث الفترة قبل المتابعة." });
             }
 
@@ -577,7 +577,7 @@ public static class PayrollEndpoints
             }
             catch (Exception exception) when (PostgresErrorHelper.HasError(exception, "40001"))
             {
-                await approvalTransaction.RollbackAsync(cancellationToken);
+                await PostgresErrorHelper.SafeRollbackAsync(approvalTransaction);
                 return Results.Conflict(new { message = "تم اعتماد فترة الرواتب بالتزامن؛ حدّث الفترة قبل المتابعة." });
             }
 
@@ -807,7 +807,7 @@ public static class PayrollEndpoints
             }
             catch (Exception exception) when (PostgresErrorHelper.HasError(exception, "40001"))
             {
-                await transaction.RollbackAsync(cancellationToken);
+                await PostgresErrorHelper.SafeRollbackAsync(transaction);
                 return Results.Conflict(new { message = "تم تسجيل دفعة أخرى بالتزامن؛ حدّث الرصيد وحاول مرة أخرى." });
             }
             catch (Exception exception) when (
@@ -815,7 +815,7 @@ public static class PayrollEndpoints
                 && PostgresErrorHelper.HasError(
                     exception, PostgresErrorCodes.UniqueViolation, "IX_employee_payments_IdempotencyKey"))
             {
-                await transaction.RollbackAsync(cancellationToken);
+                await PostgresErrorHelper.SafeRollbackAsync(transaction);
                 return Results.Conflict(new { message = "تم تسجيل دفعة بهذا المفتاح بالتزامن؛ أعد إرسال نفس الطلب لاسترجاع نتيجته." });
             }
 
