@@ -677,6 +677,15 @@ public static class PayrollEndpoints
                     ["referenceNumber"] = ["رقم المرجع لا يزيد عن 100 حرف."]
                 });
 
+            var idempotencyKey = string.IsNullOrWhiteSpace(request.IdempotencyKey)
+                ? null
+                : request.IdempotencyKey.Trim();
+            if (idempotencyKey?.Length > 100)
+                return Results.ValidationProblem(new Dictionary<string, string[]>
+                {
+                    ["idempotencyKey"] = ["مفتاح منع تكرار الدفعة لا يزيد عن 100 حرف."]
+                });
+
             await using var transaction = await db.Database.BeginTransactionAsync(
                 IsolationLevel.Serializable, cancellationToken);
 
@@ -687,12 +696,49 @@ public static class PayrollEndpoints
             if (period is null)
                 return Results.NotFound();
 
-            if (period.Status is not (PayrollStatus.Approved or PayrollStatus.PartiallyPaid))
-                return Results.Conflict(new { message = "لا يمكن تسجيل دفعة إلا لفترة رواتب معتمدة." });
-
             var payrollItem = period.Items.FirstOrDefault(item => item.Id == payrollItemId);
             if (payrollItem is null)
                 return Results.NotFound();
+
+            if (idempotencyKey is not null)
+            {
+                var existingPayment = await db.EmployeePayments.AsNoTracking()
+                    .Include(item => item.Allocations)
+                        .ThenInclude(allocation => allocation.PayrollItem)
+                            .ThenInclude(item => item.PayrollPeriod)
+                    .FirstOrDefaultAsync(item => item.IdempotencyKey == idempotencyKey, cancellationToken);
+
+                if (existingPayment is not null)
+                {
+                    var sameAllocation = existingPayment.Allocations.Count == 1
+                        && existingPayment.Allocations[0].PayrollItemId == payrollItem.Id
+                        && existingPayment.Allocations[0].Amount == amount
+                        && existingPayment.Allocations[0].PayrollItem.PayrollPeriodId == period.Id
+                        && existingPayment.Allocations[0].PayrollItem.PayrollPeriod.CompanyId == companyId;
+                    var sameRequest = sameAllocation
+                        && existingPayment.EmployeeId == payrollItem.EmployeeId
+                        && existingPayment.Amount == amount
+                        && existingPayment.PaymentMethod == paymentMethod
+                        && existingPayment.ReferenceNumber == referenceNumber;
+
+                    if (!sameRequest)
+                        return Results.Conflict(new { message = "مفتاح الطلب مستخدم بالفعل لدفعة مختلفة." });
+
+                    return Results.Ok(new PayrollPaymentRecorded(
+                        existingPayment.Id,
+                        payrollItem.Id,
+                        existingPayment.Amount,
+                        existingPayment.PaidAtUtc,
+                        existingPayment.PaymentMethod,
+                        existingPayment.ReferenceNumber,
+                        payrollItem.PaidAmount,
+                        payrollItem.BalanceDue,
+                        period.Status));
+                }
+            }
+
+            if (period.Status is not (PayrollStatus.Approved or PayrollStatus.PartiallyPaid))
+                return Results.Conflict(new { message = "لا يمكن تسجيل دفعة إلا لفترة رواتب معتمدة." });
 
             var outstandingBalance = decimal.Round(
                 payrollItem.NetPayable - payrollItem.PaidAmount, 2, MidpointRounding.AwayFromZero);
@@ -718,7 +764,8 @@ public static class PayrollEndpoints
                 Amount = amount,
                 PaidAtUtc = paidAtUtc,
                 PaymentMethod = paymentMethod,
-                ReferenceNumber = referenceNumber
+                ReferenceNumber = referenceNumber,
+                IdempotencyKey = idempotencyKey
             };
             var allocation = new PaymentAllocation
             {
@@ -774,10 +821,24 @@ public static class PayrollEndpoints
                 await transaction.RollbackAsync(cancellationToken);
                 return Results.Conflict(new { message = "تم تسجيل دفعة أخرى بالتزامن؛ حدّث الرصيد وحاول مرة أخرى." });
             }
+            catch (DbUpdateException exception) when (
+                idempotencyKey is not null
+                && exception.InnerException is PostgresException
+                {
+                    SqlState: PostgresErrorCodes.UniqueViolation,
+                    ConstraintName: "IX_employee_payments_IdempotencyKey"
+                })
+            {
+                await transaction.RollbackAsync(cancellationToken);
+                return Results.Conflict(new { message = "تم تسجيل دفعة بهذا المفتاح بالتزامن؛ أعد إرسال نفس الطلب لاسترجاع نتيجته." });
+            }
             catch (PostgresException exception) when (exception.SqlState == "40001")
             {
                 await transaction.RollbackAsync(cancellationToken);
-                return Results.Conflict(new { message = "تم تسجيل دفعة أخرى بالتزامن؛ حدّث الرصيد وحاول مرة أخرى." });
+                var message = idempotencyKey is null
+                    ? "تم تسجيل دفعة أخرى بالتزامن؛ حدّث الرصيد وحاول مرة أخرى."
+                    : "تعارض طلب الدفعة بالتزامن؛ أعد إرسال نفس الطلب لاسترجاع نتيجته.";
+                return Results.Conflict(new { message });
             }
 
             return Results.Created(
@@ -911,7 +972,8 @@ public sealed record PayrollPaymentDetails(
     string PaymentMethod, string? ReferenceNumber);
 
 public sealed record RecordPayrollPaymentRequest(
-    decimal Amount, string? PaymentMethod, string? ReferenceNumber);
+    decimal Amount, string? PaymentMethod, string? ReferenceNumber,
+    string? IdempotencyKey = null);
 
 public sealed record PayrollPaymentRecorded(
     Guid Id, Guid PayrollItemId, decimal Amount, DateTimeOffset PaidAtUtc,
