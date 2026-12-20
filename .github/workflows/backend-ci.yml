@@ -258,15 +258,32 @@ jobs:
           test "$employee_account_creation_status" = "403"
 
           # Leave type and request workflow: create, detect overlap, approve, reject, and audit list.
-          leave_type_status="$(curl --silent --output /tmp/al-fares-leave-type.json --write-out '%{http_code}' -X POST \
+          leave_type_request='{"name":"إجازة اختبار التكامل","isPaid":true}'
+          curl --silent --output /tmp/al-fares-leave-type-one.json --write-out '%{http_code}' -X POST \
             -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
-            -d '{"name":"إجازة اختبار التكامل","isPaid":true}' \
-            http://127.0.0.1:5087/api/leaves/types)"
-          if [ "$leave_type_status" != "201" ]; then
-            echo "Leave type returned HTTP $leave_type_status"
-            cat /tmp/al-fares-leave-type.json
+            -d "$leave_type_request" http://127.0.0.1:5087/api/leaves/types \
+            > /tmp/al-fares-leave-type-one.status &
+          leave_type_one_pid=$!
+          curl --silent --output /tmp/al-fares-leave-type-two.json --write-out '%{http_code}' -X POST \
+            -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
+            -d "$leave_type_request" http://127.0.0.1:5087/api/leaves/types \
+            > /tmp/al-fares-leave-type-two.status &
+          leave_type_two_pid=$!
+          wait "$leave_type_one_pid"
+          wait "$leave_type_two_pid"
+          leave_type_one_status="$(cat /tmp/al-fares-leave-type-one.status)"
+          leave_type_two_status="$(cat /tmp/al-fares-leave-type-two.status)"
+          if ! { [ "$leave_type_one_status" = "201" ] && [ "$leave_type_two_status" = "409" ]; } \
+            && ! { [ "$leave_type_one_status" = "409" ] && [ "$leave_type_two_status" = "201" ]; }; then
+            echo "Concurrent leave type creates returned HTTP $leave_type_one_status and $leave_type_two_status"
+            cat /tmp/al-fares-leave-type-one.json /tmp/al-fares-leave-type-two.json
             cat /tmp/al-fares-api.log
             exit 1
+          fi
+          if [ "$leave_type_one_status" = "201" ]; then
+            cp /tmp/al-fares-leave-type-one.json /tmp/al-fares-leave-type.json
+          else
+            cp /tmp/al-fares-leave-type-two.json /tmp/al-fares-leave-type.json
           fi
           leave_type_id="$(jq -r '.id' /tmp/al-fares-leave-type.json)"
           test -n "$leave_type_id" && test "$leave_type_id" != "null"
@@ -537,14 +554,31 @@ jobs:
             > /tmp/al-fares-employee-schedule-result.json
           jq -e --argjson current "$CAIRO_DOW" '.overrides[] | select(.dayOfWeek == $current and .isRestDay == false and .shiftCode == "CI-DAY")' \
             /tmp/al-fares-employee-schedule-result.json
-          pin_status="$(curl --silent --output /tmp/al-fares-pin.json --write-out '%{http_code}' \
-            -X PUT -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
+          curl --silent --output /tmp/al-fares-pin-one.json --write-out '%{http_code}' -X PUT \
+            -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
             -d '{"pin":"741925"}' \
-            "http://127.0.0.1:5087/api/employees/$employee_id/attendance-pin")"
-          if [ "$pin_status" != "204" ]; then
-            echo "PIN endpoint returned HTTP $pin_status"
-            cat /tmp/al-fares-pin.json
-            cat /tmp/al-fares-api.log
+            "http://127.0.0.1:5087/api/employees/$employee_id/attendance-pin" \
+            > /tmp/al-fares-pin-one.status &
+          pin_one_pid=$!
+          curl --silent --output /tmp/al-fares-pin-two.json --write-out '%{http_code}' -X PUT \
+            -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
+            -d '{"pin":"741925"}' \
+            "http://127.0.0.1:5087/api/employees/$employee_id/attendance-pin" \
+            > /tmp/al-fares-pin-two.status &
+          pin_two_pid=$!
+          wait "$pin_one_pid"
+          wait "$pin_two_pid"
+          pin_one_status="$(cat /tmp/al-fares-pin-one.status)"
+          pin_two_status="$(cat /tmp/al-fares-pin-two.status)"
+          for status in "$pin_one_status" "$pin_two_status"; do
+            case "$status" in
+              204|409) ;;
+              *) echo "Unexpected PIN setup status: $status"; cat /tmp/al-fares-api.log; exit 1 ;;
+            esac
+          done
+          if [ "$pin_one_status" != "204" ] && [ "$pin_two_status" != "204" ]; then
+            echo "Concurrent PIN setup did not create a PIN"
+            cat /tmp/al-fares-pin-one.json /tmp/al-fares-pin-two.json
             exit 1
           fi
 
