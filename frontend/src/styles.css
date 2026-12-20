@@ -246,3 +246,41 @@
 
 
 .report-filters{display:grid;grid-template-columns:minmax(170px,1.1fr) repeat(2,minmax(140px,.8fr)) auto;align-items:end;gap:13px}.report-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.report-results-panel{padding:0;overflow:hidden}.report-results-panel .table-wrap{padding-bottom:2px}@media(max-width:900px){.report-filters{grid-template-columns:repeat(2,minmax(0,1fr))}.report-actions{grid-column:1/-1}.report-actions button{flex:1}}@media(max-width:420px){.report-filters{grid-template-columns:1fr}.report-actions{grid-column:auto;flex-direction:column}.report-actions button{width:100%}}
+
+/* Al Fares brand credits and dashboard shortcuts */
+.developer-credit{color:#858d8f;font-size:10px}
+.developer-credit a{color:var(--navy);font-weight:800;text-decoration:none}
+.developer-credit a:hover{text-decoration:underline;color:#ad842d}
+.footer{align-items:center;gap:12px;flex-wrap:wrap}
+.dashboard-shortcut{min-width:0;width:100%;display:grid;grid-template-columns:35px 1fr;grid-template-rows:auto auto;column-gap:9px;align-items:center;padding:12px;border:1px solid #f0ebe2;border-radius:10px;background:#fff;text-align:right;transition:border-color .15s,transform .15s}
+.dashboard-shortcut:hover{border-color:#d9bd79;transform:translateY(-1px)}
+.dashboard-shortcut svg{grid-row:1/3;width:34px;height:34px;padding:8px;border-radius:9px;background:#f8f0df;color:#ae842b}
+.dashboard-shortcut strong{font-size:10px;color:#43545b}
+.dashboard-shortcut span{font-size:9px;color:#9aa09e}
+.dashboard-attendance-panel{margin-bottom:18px}
+.breaks-intro{display:flex;align-items:center;justify-content:space-between;gap:18px;margin-bottom:20px}
+.breaks-intro h2{font-size:22px;color:var(--navy);margin:0 0 5px}
+.breaks-controls{display:flex;align-items:center;gap:9px}
+.breaks-date{display:flex;align-items:center;gap:8px;border:1px solid var(--line);background:#fff;padding:8px 11px;border-radius:9px;color:#7f898b}
+.breaks-date input{border:0;background:transparent;color:var(--ink);font:inherit;font-size:11px;outline:0}
+.breaks-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:13px;margin-bottom:18px}
+.breaks-stat{display:flex;align-items:center;gap:11px;padding:15px;background:#fff;border:1px solid var(--line);border-radius:12px}
+.breaks-stat>span{width:38px;height:38px;display:grid;place-items:center;border-radius:11px;background:#f8f0df;color:#ae842b}
+.breaks-stat div{display:flex;flex-direction:column;gap:2px}
+.breaks-stat strong{font-size:19px;color:var(--navy)}
+.breaks-stat small{font-size:10px;color:#8b9495}
+.breaks-table td{vertical-align:middle}
+.break-row-actions{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.break-pill{display:inline-flex;align-items:center;padding:5px 9px;border-radius:20px;background:#f7f1e6;color:#8e6d2e;font-size:10px;font-weight:700}
+.break-pill.open{background:#fff0dc;color:#99621e}
+.break-paid{font-size:10px;color:#4f8062}
+.break-unpaid{font-size:10px;color:#9b6c48}
+.break-empty{padding:24px;text-align:center;color:#8e9899;font-size:11px}
+.break-modal{width:min(100%,500px)}
+.break-form{display:flex;flex-direction:column;gap:12px}
+.break-form label{font-size:11px;color:#43545a;font-weight:700}
+.break-form select,.break-form textarea,.break-form input{width:100%;border:1px solid #e9e4da;border-radius:9px;background:#fffdfa;padding:10px 12px;font:inherit;font-size:12px;color:var(--ink)}
+.break-form textarea{min-height:80px;resize:vertical}
+.break-policy-note{margin:0;padding:10px 12px;border-radius:8px;background:#f8f4eb;color:#8b7954;font-size:10px;line-height:1.8}
+@media(max-width:760px){.breaks-intro{align-items:flex-start;flex-direction:column}.breaks-controls{width:100%}.breaks-controls>*{flex:1}.breaks-date input{width:100%}.breaks-stats{gap:8px}.breaks-stat{padding:11px;gap:7px}.breaks-stat>span{width:32px;height:32px}.breaks-stat strong{font-size:16px}.breaks-stat small{font-size:9px}.login-footer{position:static;display:flex;flex-direction:column;gap:5px;margin-top:18px}.login-shell{padding-bottom:22px}}
+@media(max-width:420px){.breaks-stats{grid-template-columns:1fr}.breaks-controls{flex-direction:column;align-items:stretch}.breaks-controls>*{width:100%}}
