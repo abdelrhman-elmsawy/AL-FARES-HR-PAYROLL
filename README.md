@@ -104,40 +104,24 @@ GitHub Actions يتحقق من Restore/Build/Tests، وينفذ سكربت Postg
 
 ## النشر المجاني للتجربة
 
-المعمارية المقترحة لتشغيل النظام من رابط عام:
+للتجربة ببيانات وهمية وبدون بطاقة دفع:
 
-- **Render Static Site (Free):** واجهة React.
-- **Render Web Service (Free):** واجهة ASP.NET Core API داخل Docker.
-- **Neon Postgres (Free):** قاعدة PostgreSQL.
+- **Frontend:** GitHub Pages على دومين `github.io`.
+- **Backend + PostgreSQL:** MonsterASP.NET Free.
 
-> حدود الخطط المجانية تتغير. خدمة Render المجانية قد تتوقف بعد 15 دقيقة من عدم النشاط وتحتاج وقتًا للاستيقاظ، بينما قاعدة Render المجانية تنتهي بعد 30 يومًا؛ لذلك لا تستخدم قاعدة Render المجانية لهذا المشروع. Neon Free يوفّر 1GB تخزين و100 CU-hours شهريًا لكل مشروع، مع إيقاف الحوسبة بعد 5 دقائق من عدم النشاط. هذا الترتيب مخصص للتجربة والاستخدام الخفيف وليس بيئة إنتاج مضمونة لبيانات الموظفين والمرتبات.
+الخطة المجانية لدى MonsterASP تعلن عن موقع واحد، 5GB ملفات، 256MB RAM وقاعدة واحدة حتى 1GB، وتدعم .NET 10 وPostgreSQL. يلزم تفعيل HTTPS للـ API يدويًا بطلب دعم في الخطة المجانية. النشر من GitHub في الخطة المجانية يدوي (Pull ثم Build & Publish)، وليس تلقائيًا مع كل Push.
 
-### إعداد النشر
+**تحذير مهم:** شروط MonsterASP تنص أن الاستضافة المجانية للتطوير والتجربة والتعلم فقط، وليست للإنتاج أو لمعالجة البيانات الشخصية، ولا تتضمن نسخًا احتياطيًا أو ضمان توافر، ويمكن أرشفة/حذف الموقع والبيانات بعد عدم النشاط أو عدم التحقق. استخدم بيانات تجريبية وهمية فقط؛ لا تضع بيانات موظفين أو مرتبات حقيقية عليها.
 
-1. أنشئ مشروع PostgreSQL على Neon بخطة Free، في منطقة أوروبية قريبة.
-2. افتح SQL Editor في Neon ونفّذ الملف `backend/database/001_initial_schema.sql` من المستودع على قاعدة البيانات الجديدة.
-3. أنشئ Render Web Service من المستودع، الفرع `main`، واختر Docker:
-   - Dockerfile Path: `backend/AlFares.Api/Dockerfile`
-   - Docker Context: `.`
-   - Health Check Path: `/health`
-   - Plan: `Free`
-4. اضبط متغيرات البيئة التالية في خدمة الـ API:
-   - `ConnectionStrings__DefaultConnection`: سلسلة اتصال Neon بصيغة Npgsql مع تفعيل SSL.
-   - `Jwt__SigningKey`: سر عشوائي خاص لا يقل عن 32 بايت.
-   - `Jwt__Issuer`: `AlFares.HR`
-   - `Jwt__Audience`: `AlFares.HR.Client`
-   - `Bootstrap__ManagerUsername`: اسم مدير أول جديد.
-   - `Bootstrap__ManagerPassword`: كلمة مرور قوية للمدير الأول (12 حرفًا على الأقل، أحرف كبيرة وصغيرة وأرقام ورموز).
-   - `Bootstrap__CompanyName`: اسم الشركة.
-5. أنشئ Render Static Site من المستودع، الفرع `main`، وحدد:
-   - Root Directory: `frontend`
-   - Build Command: `npm install && npm run build`
-   - Publish Directory: `dist`
-   - Environment Variable: `VITE_API_BASE_URL` = رابط خدمة الـ API على Render.
-6. بعد إنشاء الواجهة، اضبط `Frontend__Origin` في خدمة الـ API ليطابق رابط Render Static Site بالكامل، ثم أعد نشر الـ API.
+### الإعداد الأولي
 
-لا تضع كلمات المرور أو connection strings أو JWT secrets في ملفات Git أو رسائل عامة. أدخلها مباشرة في لوحة Render في Environment. لا تستخدم بيانات موظفين أو بيانات مرتبات حقيقية على الخطة المجانية قبل مراجعة النسخ الاحتياطي، الخصوصية، وحدود الاستضافة.
+1. أنشئ موقعًا مجانيًا واحدًا على MonsterASP واختر ASP.NET Core / .NET 10، ثم أنشئ قاعدة PostgreSQL المجانية (حتى 1GB).
+2. افتح Git deploy للموقع، اربط المستودع العام `https://github.com/abdelrhman-elmsawy/AL-FARES-HR-PAYROLL.git`، اختر `main`، ثم Deployment type = Build .NET app وحدد `backend/AlFares.Api/AlFares.Api.csproj`.
+3. أنشئ PostgreSQL database، افتح WebPGSQL/أداة SQL، ونفّذ `backend/database/001_initial_schema.sql` مرة واحدة.
+4. من Environment Variables في لوحة الموقع أضف `ConnectionStrings__DefaultConnection` من تبويب Local access لقاعدة PostgreSQL (صيغة Npgsql)، و`Jwt__SigningKey` (سر عشوائي فريد 32 بايت أو أكثر)، و`Jwt__Issuer=AlFares.HR`، و`Jwt__Audience=AlFares.HR.Client`، وبيانات المدير الأول `Bootstrap__ManagerUsername` و`Bootstrap__ManagerPassword` واسم الشركة `Bootstrap__CompanyName`.
+5. اطلب من دعم MonsterASP تفعيل HTTPS المجاني للدومين الفرعي الخاص بالـ API. لا تربط الواجهة به قبل نجاح HTTPS.
+6. بعد نشر API وتفعيل HTTPS، انسخ أصل الموقع فقط مثل `https://your-api.runasp.net` (بدون `/api`) وأضفه في GitHub: Settings → Secrets and variables → Actions → Variables باسم `VITE_API_BASE_URL`.
+7. في GitHub: Settings → Pages → Build and deployment → Source اختر GitHub Actions. بعدها شغّل workflow `Deploy GitHub Pages` من تبويب Actions. رابط الواجهة سيبقى على GitHub Pages.
+8. في Environment Variables على MonsterASP أضف `Frontend__Origin` مساويًا لرابط GitHub Pages كاملًا، مثل `https://abdelrhman-elmsawy.github.io` (أصل الدومين فقط، بدون مسار المستودع)، ثم أعد تشغيل/نشر API.
 
-### التحديثات التلقائية
-
-فعّل Auto-Deploy من `main` لكلتا خدمتي Render. الواجهة تعيد البناء عند تغييرات مجلد `frontend`، والـ API يعيد البناء عند تغييرات ملفات الـ backend أو Dockerfile. تغييرات قاعدة البيانات تتطلب مراجعة وتطبيق SQL migration مناسبة قبل نشر الكود الذي يعتمد عليها.
+لا تضع اتصال قاعدة البيانات أو JWT secret أو كلمات المرور في GitHub. أدخلها فقط في لوحة MonsterASP. على الخطة المجانية سيحتاج نشر الـ API إلى Pull وBuild & Publish يدويًا بعد تغييرات الـ backend؛ الواجهة يمكن نشرها من Actions بعد كل تحديث على `main`.

@@ -1,54 +1,47 @@
-# Free deployment guide — Al Fares HR & Payroll
+# Free evaluation deployment — Al Fares HR & Payroll
 
-This deployment is intentionally split into a static frontend, a Docker-hosted ASP.NET Core API, and an external PostgreSQL database.
+## Architecture
 
-## Free-tier architecture
+- Frontend: GitHub Pages, using the repository's `github.io` project URL.
+- Backend: MonsterASP.NET Free, ASP.NET Core .NET 10.
+- Database: the one free PostgreSQL database offered with the MonsterASP free website.
 
-- Render Static Site (Free) for the React frontend.
-- Render Web Service (Free, Docker) for the ASP.NET Core API.
-- Neon PostgreSQL (Free) for persisted relational data.
+## Free plan constraints
 
-This is a low-traffic evaluation setup, not a production recommendation for employee or payroll data. Free web instances sleep after inactivity and have limited compute. Neon Free has monthly compute and storage quotas and scales to zero. Render Free Postgres expires after 30 days; do not use it for persisted payroll data.
+MonsterASP currently advertises one website, 5 GB website storage, 256 MB RAM, and one database up to 1 GB on its $0 plan, with no credit card required. Its free plan requires manual Git pull/publish; automatic GitHub webhook deployment is Premium. HTTPS for a free subdomain must be requested from support.
 
-## Render API service
+**Do not use this free deployment for real employee records, personal data, payroll or production workloads.** MonsterASP's Terms of Service explicitly restrict free hosting to development, testing, learning and evaluation; they disclaim SLA, backups and availability guarantees and may archive/delete inactive or unverified free sites.
 
-- Repository: this GitHub repository
-- Branch: main
-- Runtime: Docker
-- Dockerfile: backend/AlFares.Api/Dockerfile
-- Docker context: repository root
-- Health check: /health
-- Plan: Free
+## API deployment
 
-Set these environment variables in the Render dashboard (never commit their values):
-- ConnectionStrings__DefaultConnection = Neon Npgsql connection string with SSL enabled
-- Jwt__SigningKey = unique random secret, at least 32 bytes
-- Jwt__Issuer = AlFares.HR
-- Jwt__Audience = AlFares.HR.Client
-- Bootstrap__ManagerUsername = chosen initial manager username
-- Bootstrap__ManagerPassword = strong unique password (12+ chars, upper/lowercase, digit, symbol)
-- Bootstrap__CompanyName = company display name
-- Frontend__Origin = exact static-site origin, for example https://your-site.onrender.com
+1. Create one MonsterASP Free website, select ASP.NET Core / .NET 10.
+2. In Websites → your website → Git deploy, connect `https://github.com/abdelrhman-elmsawy/AL-FARES-HR-PAYROLL.git`, choose branch `main`, deployment type `Build .NET app`, and select `backend/AlFares.Api/AlFares.Api.csproj`.
+3. Create one PostgreSQL database (up to 1 GB). Run `backend/database/001_initial_schema.sql` once using WebPGSQL/Adminer.
+4. In the website's Environment Variables configure:
+   - `ConnectionStrings__DefaultConnection`: copy the Npgsql connection string from the database's Local access tab (keep it secret).
+   - `Jwt__SigningKey`: unique random value of at least 32 bytes.
+   - `Jwt__Issuer`: `AlFares.HR`.
+   - `Jwt__Audience`: `AlFares.HR.Client`.
+   - `Bootstrap__ManagerUsername`: initial manager username.
+   - `Bootstrap__ManagerPassword`: strong unique password, 12+ characters and all required character classes.
+   - `Bootstrap__CompanyName`: company display name.
+   - `Frontend__Origin`: `https://abdelrhman-elmsawy.github.io` (the Pages origin, no repository path).
+5. Request free HTTPS activation for the website's MonsterASP subdomain from MonsterASP support. Do not send JWTs or credentials over HTTP.
+6. Pull and Build & Publish the selected .NET project from Git deploy.
+7. Verify `https://YOUR-API-HOST/health` and `/health/database` before connecting the frontend.
 
-## Database initialization
+## Frontend on GitHub Pages
 
-Create a Neon Free Postgres project in a European region. Run backend/database/001_initial_schema.sql once in the Neon SQL Editor before starting the API for the first time. Save the database connection string in Render only. Use SSL.
+1. In repository Settings → Secrets and variables → Actions → Variables, create `VITE_API_BASE_URL` with the HTTPS API origin only, e.g. `https://YOUR-API-HOST` (no trailing slash and no `/api`).
+2. In repository Settings → Pages → Build and deployment, set Source to GitHub Actions.
+3. Run the `Deploy GitHub Pages` workflow from Actions. The workflow also runs after relevant pushes to main once `VITE_API_BASE_URL` has been configured.
 
-## Render frontend static site
+The frontend build uses `/AL-FARES-HR-PAYROLL/` as the GitHub Pages base path and sends API requests to `VITE_API_BASE_URL`.
 
-- Repository: this GitHub repository
-- Branch: main
-- Root Directory: frontend
-- Build Command: npm install && npm run build
-- Publish Directory: dist
-- Plan: Free
-- Build environment variable: VITE_API_BASE_URL = API service origin, e.g. https://your-api.onrender.com
+## Ongoing updates
 
-The frontend uses a relative API URL when VITE_API_BASE_URL is unset, which keeps local Docker Compose and the Nginx reverse proxy working. For the split hosted deployment, the build-time variable points API requests to the Render web service.
+- Frontend: auto-deploys through GitHub Actions on relevant pushes to `main`.
+- Backend: on the free MonsterASP plan, manually click Pull latest then Build & Publish for backend changes.
+- Database schema changes: apply a reviewed SQL migration before deploying code that needs it; do not rerun the initial schema over an existing populated database.
 
-## Operational constraints
-
-- Free Render web services spin down after 15 minutes without inbound traffic and can take about a minute to wake.
-- Neon Free has 100 CU-hours/project/month, 1 GB Postgres storage/project, 5 GB network transfer/project/month, and pauses compute after 5 minutes of inactivity.
-- Do not store real employee or payroll information in this free evaluation deployment. Free tiers do not provide production-grade uptime, backups, or operational guarantees.
-- Never put secrets, real credentials, or connection strings into Git.
+Never commit secrets, database connection strings, passwords, real employee data or payroll records.
