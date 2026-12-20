@@ -33,7 +33,7 @@ export default function LoginPage({ onLogin }: LoginPageProps) {
       <div className="login-decoration login-decoration-two" />
       <section className="login-card">
         <div className="login-brand">
-          <div className="login-logo"><img src="/brand/logo.svg" alt="شعار شركة الفارس" /></div>
+          <div className="login-logo"><img src={`${import.meta.env.BASE_URL}brand/logo.svg`} alt="شعار شركة الفارس" /></div>
           <span className="login-company">شركة الفارس</span>
           <span className="login-subtitle">للتجارة واستيراد الأدوات المنزلية</span>
         </div>
@@ -76,7 +76,7 @@ export default function LoginPage({ onLogin }: LoginPageProps) {
         </form>
         <div className="login-security"><ShieldCheck size={16} /><span>اتصال محمي • الوصول حسب الصلاحيات</span></div>
       </section>
-      <footer className="login-footer">© {new Date().getFullYear()} شركة الفارس — جميع الحقوق محفوظة</footer>
+      <footer className="login-footer"><span>© {new Date().getFullYear()} شركة الفارس — جميع الحقوق محفوظة</span><span className="developer-credit">تطوير وبرمجة: <a href="https://abdelrhman-elmsawy.github.io/" target="_blank" rel="noreferrer">Abdelrhman Elmsawy</a></span></footer>
     </main>
   );
 }
