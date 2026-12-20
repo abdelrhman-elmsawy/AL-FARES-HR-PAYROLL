@@ -461,6 +461,20 @@ jobs:
           test -n "$session_id" && test "$session_id" != "null"
           jq -e '.status == "late" and .scheduledStartLocal == "00:00:00"' /tmp/al-fares-check-in.json
 
+          invalid_break_type_status="$(curl --silent --output /tmp/al-fares-invalid-break-type.json --write-out '%{http_code}' -X POST \
+            -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
+            -d '{"type":999,"reason":"invalid enum"}' \
+            "http://127.0.0.1:5087/api/attendance/$session_id/breaks/start")"
+          test "$invalid_break_type_status" = "400"
+
+          long_break_reason="$(head -c 501 /dev/zero | tr '\0' 'x')"
+          jq -n --arg reason "$long_break_reason" '{type:"other",reason:$reason}' > /tmp/al-fares-long-break-reason.json
+          long_break_reason_status="$(curl --silent --output /tmp/al-fares-long-break-reason-result.json --write-out '%{http_code}' -X POST \
+            -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
+            --data @/tmp/al-fares-long-break-reason.json \
+            "http://127.0.0.1:5087/api/attendance/$session_id/breaks/start")"
+          test "$long_break_reason_status" = "400"
+
           break_request='{"type":"lunch","reason":"CI lunch test"}'
           curl --silent --output /tmp/al-fares-break-one.json --write-out '%{http_code}' -X POST \
             -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
