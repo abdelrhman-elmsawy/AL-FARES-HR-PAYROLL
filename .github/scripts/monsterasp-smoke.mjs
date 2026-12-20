@@ -139,7 +139,7 @@ try {
   }
 
   const apiBaseForHealth = apiBase;
-  for (const endpoint of ["/health", "/health/database"]) {
+  for (const endpoint of ["/health", "/health/database", "/health/schema"]) {
     const url = `${apiBaseForHealth}${endpoint}`;
     console.log(`Checking API: ${url}`);
 
@@ -149,9 +149,16 @@ try {
     const body = await response.json();
     if (endpoint === "/health") {
       assert.equal(body.status, "ok", "API health status is not ok");
-    } else {
+    } else if (endpoint === "/health/database") {
       assert.equal(body.status, "connected", `Database status is ${body.status ?? "missing"}`);
       assert.equal(body.provider, "PostgreSQL", "Unexpected database provider");
+    } else {
+      assert.equal(
+        body.status,
+        "compatible",
+        `Database schema is ${body.status ?? "missing"}; missing: ${JSON.stringify(body.missing ?? [])}`,
+      );
+      assert.equal(body.schema, "AlFares PostgreSQL upgrades 002-004");
     }
 
     console.log(`PASS ${endpoint} — ${JSON.stringify(body)}`);
