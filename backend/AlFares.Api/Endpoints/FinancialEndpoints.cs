@@ -230,7 +230,38 @@ public static class FinancialEndpoints
                 })
             });
 
-            await db.SaveChangesAsync(cancellationToken);
+            try
+            {
+                await db.SaveChangesAsync(cancellationToken);
+            }
+            catch (DbUpdateException exception) when (
+                idempotencyKey is not null
+                && exception.InnerException is PostgresException
+                {
+                    SqlState: PostgresErrorCodes.UniqueViolation,
+                    ConstraintName: "IX_financial_transactions_IdempotencyKey"
+                })
+            {
+                var concurrent = await db.FinancialTransactions.AsNoTracking()
+                    .Where(item => item.IdempotencyKey == idempotencyKey
+                        && item.Employee.CompanyId == companyId)
+                    .FirstOrDefaultAsync(cancellationToken);
+
+                if (concurrent is null)
+                    return Results.Conflict(new { message = "تعذر تأكيد نتيجة الطلب المتزامن؛ أعد تحميل السجل قبل المحاولة." });
+
+                var sameRequest = concurrent.EmployeeId == request.EmployeeId
+                    && concurrent.Type == request.Type
+                    && concurrent.Direction == direction.Value
+                    && concurrent.Amount == normalizedAmount
+                    && concurrent.TransactionDateUtc == transactionDateUtc
+                    && concurrent.Description == description;
+                if (!sameRequest)
+                    return Results.Conflict(new { message = "مفتاح الطلب مستخدم بالفعل لحركة مختلفة." });
+
+                return Results.Ok(new FinancialTransactionCreated(concurrent.Id, concurrent.Status, true));
+            }
+
             return Results.Created(
                 $"/api/finance/transactions/{transaction.Id}",
                 new FinancialTransactionCreated(transaction.Id, transaction.Status, false));
