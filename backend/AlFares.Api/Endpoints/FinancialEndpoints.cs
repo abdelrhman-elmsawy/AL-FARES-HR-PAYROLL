@@ -3,6 +3,7 @@ using System.Text.Json;
 using AlFares.Api.Data;
 using AlFares.Api.Domain;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 
 namespace AlFares.Api.Endpoints;
 
@@ -352,8 +353,22 @@ public static class FinancialEndpoints
                 })
             });
 
-            await db.SaveChangesAsync(cancellationToken);
-            await databaseTransaction.CommitAsync(cancellationToken);
+            try
+            {
+                await db.SaveChangesAsync(cancellationToken);
+                await databaseTransaction.CommitAsync(cancellationToken);
+            }
+            catch (DbUpdateException exception) when (
+                exception.InnerException is PostgresException
+                {
+                    SqlState: PostgresErrorCodes.UniqueViolation,
+                    ConstraintName: "IX_financial_transactions_ReversesTransactionId"
+                })
+            {
+                await databaseTransaction.RollbackAsync(cancellationToken);
+                return Results.Conflict(new { message = "تم عكس هذه الحركة بالتزامن؛ حدّث السجل قبل المتابعة." });
+            }
+
             return Results.Created($"/api/finance/transactions/{reversal.Id}",
                 new FinancialTransactionCreated(reversal.Id, reversal.Status, false));
         })
