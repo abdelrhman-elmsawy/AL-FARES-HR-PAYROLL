@@ -1,3 +1,4 @@
+using System.Data;
 using System.Security.Claims;
 using System.Text.Json;
 using AlFares.Api.Data;
@@ -285,6 +286,9 @@ public static class FinancialEndpoints
             if (request.Notes?.Length > 1000)
                 return Results.ValidationProblem(new Dictionary<string, string[]> { ["notes"] = ["ملاحظات المراجعة لا تزيد عن 1000 حرف."] });
 
+            await using var reviewTransaction = await db.Database.BeginTransactionAsync(
+                IsolationLevel.Serializable, cancellationToken);
+
             var transaction = await db.FinancialTransactions
                 .Include(item => item.Employee)
                 .FirstOrDefaultAsync(item => item.Id == transactionId && item.Employee.CompanyId == companyId, cancellationToken);
@@ -310,7 +314,23 @@ public static class FinancialEndpoints
                 AfterJson = JsonSerializer.Serialize(new { status = transaction.Status, transaction.ApprovedByUserId })
             });
 
-            await db.SaveChangesAsync(cancellationToken);
+            try
+            {
+                await db.SaveChangesAsync(cancellationToken);
+                await reviewTransaction.CommitAsync(cancellationToken);
+            }
+            catch (DbUpdateException exception) when (
+                exception.InnerException is PostgresException { SqlState: "40001" })
+            {
+                await reviewTransaction.RollbackAsync(cancellationToken);
+                return Results.Conflict(new { message = "تمت مراجعة الحركة بالتزامن؛ حدّث السجل قبل المتابعة." });
+            }
+            catch (PostgresException exception) when (exception.SqlState == "40001")
+            {
+                await reviewTransaction.RollbackAsync(cancellationToken);
+                return Results.Conflict(new { message = "تمت مراجعة الحركة بالتزامن؛ حدّث السجل قبل المتابعة." });
+            }
+
             return Results.Ok(new { transaction.Id, status = transaction.Status, transaction.ApprovedByUserId });
         })
         .RequireAuthorization(policy => policy.RequireRole(AppRoles.Manager))
