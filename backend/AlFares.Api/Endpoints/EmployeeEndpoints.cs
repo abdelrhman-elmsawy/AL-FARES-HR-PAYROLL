@@ -186,7 +186,7 @@ public static class EmployeeEndpoints
             var resetResult = await userManager.ResetPasswordAsync(account, resetToken, request.NewPassword);
             if (!resetResult.Succeeded)
             {
-                await transaction.RollbackAsync(cancellationToken);
+                await PostgresErrorHelper.SafeRollbackAsync(transaction);
                 return Results.ValidationProblem(new Dictionary<string, string[]>
                 {
                     ["newPassword"] = resetResult.Errors.Select(error => error.Description).ToArray()
@@ -197,7 +197,7 @@ public static class EmployeeEndpoints
             var stampResult = await userManager.UpdateSecurityStampAsync(account);
             if (!stampResult.Succeeded)
             {
-                await transaction.RollbackAsync(cancellationToken);
+                await PostgresErrorHelper.SafeRollbackAsync(transaction);
                 return Results.Problem(
                     title: "تعذر إنهاء الجلسات السابقة للحساب.",
                     statusCode: StatusCodes.Status500InternalServerError);
@@ -460,12 +460,12 @@ public static class EmployeeEndpoints
             catch (DbUpdateException exception) when (
                 exception.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
             {
-                await transaction.RollbackAsync(cancellationToken);
+                await PostgresErrorHelper.SafeRollbackAsync(transaction);
                 return Results.Conflict(new { message = "كود العامل مستخدم بالفعل." });
             }
             catch
             {
-                await transaction.RollbackAsync(cancellationToken);
+                await PostgresErrorHelper.SafeRollbackAsync(transaction);
                 throw;
             }
 
