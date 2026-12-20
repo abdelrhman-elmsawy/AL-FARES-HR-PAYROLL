@@ -29,8 +29,10 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
+          cache: npm
+          cache-dependency-path: package-lock.json
       - name: Install dependencies
-        run: npm install
+        run: npm ci --no-audit --no-fund
       - name: Generate PNG logo fallback
         run: |
           sudo apt-get update
