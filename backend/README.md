@@ -64,8 +64,8 @@ dotnet run --project .\AlFares.Api\AlFares.Api.csproj
 
 ## Database schema
 
-The repository currently uses `backend/database/001_initial_schema.sql` as the fresh-database baseline. The API project copies this file into the published output under `database/001_initial_schema.sql`.
+The repository uses `backend/database/001_initial_schema.sql` as the fresh-database baseline and `backend/database/002_*.sql` through `004_*.sql` as additive versioned upgrade scripts. The API project copies all SQL scripts into the published output under `database/`.
 
 For the MonsterASP first deployment, set `Database__ApplyBaselineSchema=true` in the website's environment variables. At startup, the API checks the 27 known baseline tables and applies the SQL only when the public schema is completely empty. If all 27 baseline tables already exist, it skips initialization. If any other/partial schema is present, startup fails safely rather than attempting to modify it.
 
-This is a one-time baseline initializer, not a versioned migration system. Reviewed EF Core migrations and controlled upgrade scripts for subsequent schema changes remain to be added. Do not delete a PostgreSQL database or apply a fresh schema over one containing data.
+This is a one-time baseline initializer, not an automatic versioned migration runner. Apply the versioned SQL upgrade scripts manually and in numeric order before deploying code that depends on their schema changes. The current upgrade scripts add financial reversal uniqueness, active attendance/overtime uniqueness, and payroll payment idempotency. They include preflight checks or nullable additive changes and do not delete production rows. Do not delete a PostgreSQL database or apply a fresh schema over one containing data.
