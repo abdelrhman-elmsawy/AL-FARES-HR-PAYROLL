@@ -10,6 +10,14 @@ auth=(-H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json")
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
+# Numeric enum values outside the declared direction set must not enter the ledger.
+jq -n --arg employee "$EMPLOYEE_ID" --arg date "$TODAY" \
+  '{employeeId:$employee,type:"adjustment",direction:999,amount:1,transactionDate:$date,description:"CI invalid direction test"}' \
+  > "$tmp/invalid-direction.json"
+status="$(curl --silent --output "$tmp/invalid-direction-result.json" --write-out '%{http_code}' -X POST \
+  "${auth[@]}" --data @"$tmp/invalid-direction.json" "$API_BASE/api/finance/transactions")"
+test "$status" = "400"
+
 # Two simultaneous identical creates must produce one ledger row and one idempotent replay.
 jq -n --arg employee "$EMPLOYEE_ID" --arg date "$TODAY" \
   '{employeeId:$employee,type:"adjustment",direction:"addsToEmployeeBalance",amount:17,transactionDate:$date,description:"CI concurrent idempotency test",idempotencyKey:"ci-finance-concurrent-001"}' \
