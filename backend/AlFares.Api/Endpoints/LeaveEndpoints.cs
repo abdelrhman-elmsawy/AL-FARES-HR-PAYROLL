@@ -84,7 +84,16 @@ public static class LeaveEndpoints
                 AfterJson = JsonSerializer.Serialize(new { leaveType.Name, leaveType.IsPaid })
             });
 
-            await db.SaveChangesAsync(cancellationToken);
+            try
+            {
+                await db.SaveChangesAsync(cancellationToken);
+            }
+            catch (Exception exception) when (
+                PostgresErrorHelper.HasError(exception, PostgresErrorCodes.UniqueViolation))
+            {
+                return Results.Conflict(new { message = "نوع الإجازة بهذا الاسم موجود بالفعل." });
+            }
+
             return Results.Created(
                 $"/api/leaves/types/{leaveType.Id}",
                 new LeaveTypeResponse(leaveType.Id, leaveType.Name, leaveType.IsPaid, leaveType.IsActive));
