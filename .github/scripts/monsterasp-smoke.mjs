@@ -72,8 +72,75 @@ try {
   console.log(`PASS frontend HTTP ${frontendResponse.status()} — title: ${pageTitle}`);
 
   const apiBase = apiBaseUrl.replace(/\/$/, "");
+
+  // UI-only authentication/navigation checks. All API responses are isolated
+  // in the browser; no production account or employee/payroll data is used.
+  await page.route(`${apiBase}/api/**`, async (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+
+    if (url.pathname === "/api/auth/login" && request.method() === "POST") {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          accessToken: "playwright-ui-only-token",
+          tokenType: "Bearer",
+          expiresAtUtc: "2099-01-01T00:00:00Z",
+          user: {
+            id: "playwright-ui-user",
+            username: "playwright-ui",
+            employeeId: null,
+            roles: ["Manager"]
+          }
+        })
+      });
+      return;
+    }
+
+    let body = [];
+    if (url.pathname === "/api/attendance/daily") body = { sessions: [] };
+    if (url.pathname === "/api/settings/company-work-schedule") body = { days: [] };
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify(body)
+    });
+  });
+
+  console.log("Checking login form validation and password visibility");
+  const usernameInput = page.getByLabel("اسم المستخدم");
+  const passwordInput = page.getByLabel("كلمة المرور");
+  assert.equal(await usernameInput.getAttribute("autocomplete"), "username");
+  assert.equal(await passwordInput.getAttribute("type"), "password");
+  assert.equal(await usernameInput.evaluate((input) => input.validity.valueMissing), true);
+  assert.equal(await passwordInput.evaluate((input) => input.validity.valueMissing), true);
+
+  await page.getByRole("button", { name: "إظهار كلمة المرور" }).click();
+  assert.equal(await passwordInput.getAttribute("type"), "text");
+  await page.getByRole("button", { name: "إخفاء كلمة المرور" }).click();
+  assert.equal(await passwordInput.getAttribute("type"), "password");
+  console.log("PASS login required fields and password visibility");
+
+  await usernameInput.fill("playwright-ui");
+  await passwordInput.fill("ui-only-test-password");
+  await page.getByRole("button", { name: "تسجيل الدخول" }).click();
+  await page.getByRole("heading", { name: "أهلاً بك في نظام الفارس" }).waitFor();
+  console.log("PASS login UI with isolated mocked authentication");
+
+  for (const [label, heading] of [
+    ["إدارة العاملين", "إدارة العاملين"],
+    ["الحضور والانصراف", "الحضور والانصراف"],
+    ["الإعدادات", "الورديات وجدول العمل"]
+  ]) {
+    await page.getByRole("button", { name: label, exact: true }).click();
+    await page.getByRole("heading", { name: heading }).waitFor();
+    console.log(`PASS navigation: ${label}`);
+  }
+
+  const apiBaseForHealth = apiBase;
   for (const endpoint of ["/health", "/health/database"]) {
-    const url = `${apiBase}${endpoint}`;
+    const url = `${apiBaseForHealth}${endpoint}`;
     console.log(`Checking API: ${url}`);
 
     const response = await page.request.get(url, { timeout: 30_000 });
