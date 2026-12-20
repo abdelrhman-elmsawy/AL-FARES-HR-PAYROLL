@@ -487,9 +487,28 @@ jobs:
             cat /tmp/al-fares-api.log
             exit 1
           fi
+          if [ "$checkout_one_status" = "200" ]; then
+            cp /tmp/al-fares-check-out-one.json /tmp/al-fares-check-out.json
+          else
+            cp /tmp/al-fares-check-out-two.json /tmp/al-fares-check-out.json
+          fi
           jq -e '.checkOutUtc != null and .checkInSource == "sharedDevicePin" and .checkOutSource == "sharedDevicePin"' /tmp/al-fares-check-out.json
 
           work_date="$(jq -r '.workDate' /tmp/al-fares-check-out.json)"
+
+          # The domain supports multiple completed sessions in one workday.
+          second_session_checkin_status="$(curl --silent --output /tmp/al-fares-second-session-check-in.json --write-out '%{http_code}' -X POST \
+            -H "Authorization: Bearer $token" "http://127.0.0.1:5087/api/attendance/employees/$employee_id/check-in")"
+          if [ "$second_session_checkin_status" != "201" ]; then
+            echo "Second same-day check-in returned HTTP $second_session_checkin_status"
+            cat /tmp/al-fares-second-session-check-in.json
+            cat /tmp/al-fares-api.log
+            exit 1
+          fi
+          second_session_checkout_status="$(curl --silent --output /tmp/al-fares-second-session-check-out.json --write-out '%{http_code}' -X POST \
+            -H "Authorization: Bearer $token" "http://127.0.0.1:5087/api/attendance/employees/$employee_id/check-out")"
+          test "$second_session_checkout_status" = "200"
+
           curl --silent --show-error --fail \
             -H "Authorization: Bearer $token" \
             "http://127.0.0.1:5087/api/attendance/daily?workDate=$work_date" \
@@ -565,7 +584,7 @@ jobs:
             -H "Authorization: Bearer $token" \
             "http://127.0.0.1:5087/api/attendance/report?from=$work_date&to=$work_date")"
           test "$attendance_report_status" = "200"
-          jq -e 'length == 1 and .[0].employeeCode == "CI-EMP-001" and .[0].checkOutUtc != null' \
+          jq -e 'length == 2 and all(.[]; .employeeCode == "CI-EMP-001" and .checkOutUtc != null)' \
             /tmp/al-fares-attendance-report.json
           employee_daily_attendance_status="$(curl --silent --output /tmp/al-fares-employee-daily-denied.json --write-out '%{http_code}' \
             -H "Authorization: Bearer $employee_token" \
