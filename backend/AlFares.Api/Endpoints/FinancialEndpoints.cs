@@ -322,11 +322,6 @@ public static class FinancialEndpoints
                 return Results.Conflict(new { message = "تمت مراجعة الحركة بالتزامن؛ حدّث السجل قبل المتابعة." });
             }
 
-            {
-                await reviewTransaction.RollbackAsync(cancellationToken);
-                return Results.Conflict(new { message = "تمت مراجعة الحركة بالتزامن؛ حدّث السجل قبل المتابعة." });
-            }
-
             return Results.Ok(new { transaction.Id, status = transaction.Status, transaction.ApprovedByUserId });
         })
         .RequireAuthorization(policy => policy.RequireRole(AppRoles.Manager))
