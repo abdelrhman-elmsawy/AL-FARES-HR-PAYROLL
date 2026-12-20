@@ -1,0 +1,273 @@
+name: Production PostgreSQL Migrations
+
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: "Run a read-only preflight, or apply migrations after backup"
+        required: true
+        type: choice
+        options:
+          - preflight
+          - apply
+        default: preflight
+      expected_database_name:
+        description: "Exact PostgreSQL database name shown in MonsterASP"
+        required: true
+        type: string
+      backup_confirmed:
+        description: "For apply only: confirm a fresh database export/backup exists and is restorable"
+        required: true
+        type: boolean
+        default: false
+      synthetic_demo_data_confirmed:
+        description: "For apply only: confirm this Free-plan database contains synthetic demo data only"
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-postgresql-migrations
+  cancel-in-progress: false
+
+jobs:
+  migrate:
+    name: Preflight / migrate / verify production PostgreSQL
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      PGHOST: ${{ secrets.PRODUCTION_PGHOST }}
+      PGPORT: ${{ secrets.PRODUCTION_PGPORT }}
+      PGDATABASE: ${{ secrets.PRODUCTION_PGDATABASE }}
+      PGUSER: ${{ secrets.PRODUCTION_PGUSER }}
+      PGPASSWORD: ${{ secrets.PRODUCTION_PGPASSWORD }}
+      PGSSLMODE: require
+      PGCONNECT_TIMEOUT: "15"
+      EXPECTED_DATABASE_NAME: ${{ inputs.expected_database_name }}
+      MIGRATION_MODE: ${{ inputs.operation }}
+      BACKUP_CONFIRMED: ${{ inputs.backup_confirmed }}
+      SYNTHETIC_DATA_CONFIRMED: ${{ inputs.synthetic_demo_data_confirmed }}
+
+    steps:
+      - name: Require main branch
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF" != "refs/heads/main" ]]; then
+            echo "::error::This workflow may run only from main."
+            exit 1
+          fi
+
+      - name: Validate inputs and required secrets
+        shell: bash
+        run: |
+          set -euo pipefail
+          for name in PGHOST PGPORT PGDATABASE PGUSER PGPASSWORD EXPECTED_DATABASE_NAME; do
+            if [[ -z "${!name:-}" ]]; then
+              echo "::error::Required GitHub Actions secret/input is missing: $name"
+              exit 1
+            fi
+          done
+
+          if [[ "$PGDATABASE" != "$EXPECTED_DATABASE_NAME" ]]; then
+            echo "::error::The entered database name does not match the configured database secret. No SQL was executed."
+            exit 1
+          fi
+
+          if [[ "$MIGRATION_MODE" == "apply" ]]; then
+            if [[ "$BACKUP_CONFIRMED" != "true" ]]; then
+              echo "::error::Apply blocked: confirm a fresh, restorable database backup first."
+              exit 1
+            fi
+            if [[ "$SYNTHETIC_DATA_CONFIRMED" != "true" ]]; then
+              echo "::error::Apply blocked: the current MonsterASP Free-plan documentation permits synthetic demo data only."
+              exit 1
+            fi
+          fi
+
+      - name: Install PostgreSQL client
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y postgresql-client
+
+      - name: Verify target database and run read-only preflight
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          actual_database="$(psql -X -v ON_ERROR_STOP=1 -Atqc 'SELECT current_database();')"
+          if [[ "$actual_database" != "$EXPECTED_DATABASE_NAME" ]]; then
+            echo "::error::Connected database name does not match the requested target. No migrations were run."
+            exit 1
+          fi
+
+          psql -X -v ON_ERROR_STOP=1 -q <<'SQL'
+          DO $preflight$
+          DECLARE
+              duplicate_groups bigint;
+          BEGIN
+              IF to_regclass('public.financial_transactions') IS NULL
+                 OR to_regclass('public.break_records') IS NULL
+                 OR to_regclass('public.overtime_records') IS NULL
+                 OR to_regclass('public.employee_payments') IS NULL THEN
+                  RAISE EXCEPTION 'Preflight blocked: one or more required baseline tables are missing.';
+              END IF;
+
+              IF NOT EXISTS (
+                  SELECT 1 FROM information_schema.columns
+                  WHERE table_schema = 'public'
+                    AND table_name = 'financial_transactions'
+                    AND column_name = 'ReversesTransactionId'
+              ) OR NOT EXISTS (
+                  SELECT 1 FROM information_schema.columns
+                  WHERE table_schema = 'public'
+                    AND table_name = 'break_records'
+                    AND column_name IN ('Status', 'AttendanceSessionId')
+                  GROUP BY table_name
+                  HAVING COUNT(*) = 2
+              ) OR NOT EXISTS (
+                  SELECT 1 FROM information_schema.columns
+                  WHERE table_schema = 'public'
+                    AND table_name = 'overtime_records'
+                    AND column_name IN ('Status', 'AttendanceSessionId')
+                  GROUP BY table_name
+                  HAVING COUNT(*) = 2
+              ) THEN
+                  RAISE EXCEPTION 'Preflight blocked: required migration columns are missing.';
+              END IF;
+
+              SELECT COUNT(*) INTO duplicate_groups
+              FROM (
+                  SELECT "ReversesTransactionId"
+                  FROM public.financial_transactions
+                  WHERE "ReversesTransactionId" IS NOT NULL
+                  GROUP BY "ReversesTransactionId"
+                  HAVING COUNT(*) > 1
+              ) AS duplicate_reversals;
+              IF duplicate_groups > 0 THEN
+                  RAISE EXCEPTION 'Preflight blocked: % duplicate financial-reversal group(s) exist.', duplicate_groups;
+              END IF;
+
+              SELECT COUNT(*) INTO duplicate_groups
+              FROM (
+                  SELECT "AttendanceSessionId"
+                  FROM public.break_records
+                  WHERE "Status" = 1
+                  GROUP BY "AttendanceSessionId"
+                  HAVING COUNT(*) > 1
+              ) AS duplicate_open_breaks;
+              IF duplicate_groups > 0 THEN
+                  RAISE EXCEPTION 'Preflight blocked: % duplicate open-break group(s) exist.', duplicate_groups;
+              END IF;
+
+              SELECT COUNT(*) INTO duplicate_groups
+              FROM (
+                  SELECT "AttendanceSessionId"
+                  FROM public.overtime_records
+                  WHERE "Status" IN (1, 2)
+                  GROUP BY "AttendanceSessionId"
+                  HAVING COUNT(*) > 1
+              ) AS duplicate_active_overtime;
+              IF duplicate_groups > 0 THEN
+                  RAISE EXCEPTION 'Preflight blocked: % duplicate active-overtime group(s) exist.', duplicate_groups;
+              END IF;
+          END
+          $preflight$;
+          SQL
+
+          echo "Read-only preflight passed for the selected database."
+          {
+            echo "### PostgreSQL preflight"
+            echo "- Target database name verified."
+            echo "- Required baseline tables and columns exist."
+            echo "- No duplicate groups block migrations 002 or 003."
+            if [[ "$MIGRATION_MODE" == "preflight" ]]; then
+              echo "- Mode: read-only; no database objects were changed."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Apply migration 002 — financial reversal uniqueness
+        if: ${{ inputs.operation == 'apply' }}
+        run: psql -X -v ON_ERROR_STOP=1 -f backend/database/002_financial_reversal_uniqueness.sql
+
+      - name: Apply migration 003 — active attendance and overtime uniqueness
+        if: ${{ inputs.operation == 'apply' }}
+        run: psql -X -v ON_ERROR_STOP=1 -f backend/database/003_attendance_overtime_active_uniqueness.sql
+
+      - name: Apply migration 004 — payroll payment idempotency
+        if: ${{ inputs.operation == 'apply' }}
+        run: psql -X -v ON_ERROR_STOP=1 -f backend/database/004_payroll_payment_idempotency.sql
+
+      - name: Verify migrated schema
+        if: ${{ inputs.operation == 'apply' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          psql -X -v ON_ERROR_STOP=1 -q <<'SQL'
+          DO $verify$
+          BEGIN
+              IF NOT EXISTS (
+                  SELECT 1 FROM pg_indexes
+                  WHERE schemaname = 'public'
+                    AND indexname = 'IX_financial_transactions_ReversesTransactionId'
+              ) THEN
+                  RAISE EXCEPTION 'Verification failed: financial reversal unique index is missing.';
+              END IF;
+
+              IF NOT EXISTS (
+                  SELECT 1 FROM pg_indexes
+                  WHERE schemaname = 'public'
+                    AND indexname = 'IX_break_records_OneOpenPerSession'
+              ) THEN
+                  RAISE EXCEPTION 'Verification failed: open-break unique index is missing.';
+              END IF;
+
+              IF NOT EXISTS (
+                  SELECT 1 FROM pg_indexes
+                  WHERE schemaname = 'public'
+                    AND indexname = 'IX_overtime_records_OneActivePerSession'
+              ) THEN
+                  RAISE EXCEPTION 'Verification failed: active-overtime unique index is missing.';
+              END IF;
+
+              IF NOT EXISTS (
+                  SELECT 1 FROM information_schema.columns
+                  WHERE table_schema = 'public'
+                    AND table_name = 'employee_payments'
+                    AND column_name = 'IdempotencyKey'
+                    AND character_maximum_length = 100
+              ) THEN
+                  RAISE EXCEPTION 'Verification failed: employee_payments.IdempotencyKey is missing or has an unexpected type.';
+              END IF;
+
+              IF NOT EXISTS (
+                  SELECT 1 FROM pg_indexes
+                  WHERE schemaname = 'public'
+                    AND indexname = 'IX_employee_payments_IdempotencyKey'
+              ) THEN
+                  RAISE EXCEPTION 'Verification failed: payroll idempotency unique index is missing.';
+              END IF;
+          END
+          $verify$;
+          SQL
+          echo "All migration schema checks passed."
+          {
+            echo "### PostgreSQL migration"
+            echo "- Migrations 002, 003, and 004 completed."
+            echo "- All expected indexes and the nullable idempotency column were verified."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Install Playwright and Chromium
+        if: ${{ inputs.operation == 'apply' }}
+        run: |
+          npm install --no-save --no-package-lock playwright
+          npx playwright install --with-deps chromium
+
+      - name: Verify deployed frontend, API, and PostgreSQL with Playwright
+        if: ${{ inputs.operation == 'apply' }}
+        env:
+          FRONTEND_URL: https://abdelrhman-elmsawy.github.io/AL-FARES-HR-PAYROLL/
+          API_BASE_URL: https://al-fares-hr-payroll.flyasp.net
+        run: node .github/scripts/monsterasp-smoke.mjs
