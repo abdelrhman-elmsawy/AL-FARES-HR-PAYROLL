@@ -63,6 +63,7 @@ public sealed class DatabaseModelTests
             .Where(index => index.Properties.Any(property => property.Name == nameof(BreakRecord.AttendanceSessionId))
                 && index.IsUnique));
         Assert.Equal("\"Status\" = 1", openBreakIndex.GetFilter());
+        Assert.Equal("IX_break_records_OneOpenPerSession", openBreakIndex.GetDatabaseName());
 
         var overtimeEntity = model.FindEntityType(typeof(OvertimeRecord));
         Assert.NotNull(overtimeEntity);
@@ -70,6 +71,7 @@ public sealed class DatabaseModelTests
             .Where(index => index.Properties.Any(property => property.Name == nameof(OvertimeRecord.AttendanceSessionId))
                 && index.IsUnique));
         Assert.Equal("\"Status\" IN (1, 2)", activeOvertimeIndex.GetFilter());
+        Assert.Equal("IX_overtime_records_OneActivePerSession", activeOvertimeIndex.GetDatabaseName());
 
         var transactionEntity = model.FindEntityType(typeof(FinancialTransaction));
         Assert.NotNull(transactionEntity);
