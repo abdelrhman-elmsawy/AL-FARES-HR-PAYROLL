@@ -482,7 +482,20 @@ public static class AttendanceEndpoints
                 Reason = breakRecord.Reason
             });
 
-            await db.SaveChangesAsync(cancellationToken);
+            try
+            {
+                await db.SaveChangesAsync(cancellationToken);
+            }
+            catch (DbUpdateException exception) when (
+                exception.InnerException is PostgresException
+                {
+                    SqlState: PostgresErrorCodes.UniqueViolation,
+                    ConstraintName: "IX_break_records_OneOpenPerSession"
+                })
+            {
+                return Results.Conflict(new { message = "يوجد خروج مفتوح بالفعل لهذه الجلسة؛ سجّل العودة أولاً." });
+            }
+
             return Results.Created(
                 $"/api/attendance/{sessionId}/breaks/{breakRecord.Id}",
                 ToBreakResponse(breakRecord));
