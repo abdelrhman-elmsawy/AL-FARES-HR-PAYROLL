@@ -198,11 +198,6 @@ public static class OvertimeEndpoints
                 return Results.Conflict(new { message = "تمت مراجعة طلب الإضافي بالتزامن؛ حدّث السجل قبل المتابعة." });
             }
 
-            {
-                await reviewTransaction.RollbackAsync(cancellationToken);
-                return Results.Conflict(new { message = "تمت مراجعة طلب الإضافي بالتزامن؛ حدّث السجل قبل المتابعة." });
-            }
-
             return Results.Ok(new { record.Id, status = record.Status, record.ApprovedHours, record.ApprovedAmount, record.ReviewedAtUtc });
         })
         .RequireAuthorization(policy => policy.RequireRole(AppRoles.Manager))
