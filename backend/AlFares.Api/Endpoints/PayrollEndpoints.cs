@@ -514,8 +514,8 @@ public static class PayrollEndpoints
                 await db.SaveChangesAsync(cancellationToken);
                 await transaction.CommitAsync(cancellationToken);
             }
-            catch (DbUpdateException exception) when (
-                exception.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
+            catch (Exception exception) when (
+                PostgresErrorHelper.HasError(exception, PostgresErrorCodes.UniqueViolation))
             {
                 await transaction.RollbackAsync(cancellationToken);
                 return Results.Conflict(new { message = "تم حساب فترة الرواتب بالتزامن؛ حدّث الفترة قبل المتابعة." });
@@ -580,13 +580,12 @@ public static class PayrollEndpoints
                 await db.SaveChangesAsync(cancellationToken);
                 await approvalTransaction.CommitAsync(cancellationToken);
             }
-            catch (DbUpdateException exception) when (
-                exception.InnerException is PostgresException { SqlState: "40001" })
+            catch (Exception exception) when (PostgresErrorHelper.HasError(exception, "40001"))
             {
                 await approvalTransaction.RollbackAsync(cancellationToken);
                 return Results.Conflict(new { message = "تم اعتماد فترة الرواتب بالتزامن؛ حدّث الفترة قبل المتابعة." });
             }
-            catch (PostgresException exception) when (exception.SqlState == "40001")
+
             {
                 await approvalTransaction.RollbackAsync(cancellationToken);
                 return Results.Conflict(new { message = "تم اعتماد فترة الرواتب بالتزامن؛ حدّث الفترة قبل المتابعة." });
