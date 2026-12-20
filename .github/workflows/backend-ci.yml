@@ -759,15 +759,33 @@ jobs:
           jq -e --argjson balance "$remaining_payroll_balance" '$balance > 0' \
             /tmp/al-fares-payroll-after-first-payment.json
 
-          second_payment_status="$(curl --silent --output /tmp/al-fares-payroll-payment-two.json --write-out '%{http_code}' -X POST \
+          curl --silent --output /tmp/al-fares-payroll-final-one.json --write-out '%{http_code}' -X POST \
             -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
             -d "$(jq -cn --argjson amount "$remaining_payroll_balance" '{amount:$amount,paymentMethod:"bankTransfer",referenceNumber:"CI-PAY-002",idempotencyKey:"CI-PAY-002-KEY"}')" \
-            "http://127.0.0.1:5087/api/payroll/periods/$payroll_period_id/items/$payroll_item_id/payments")"
-          if [ "$second_payment_status" != "201" ]; then
-            echo "Final payroll payment returned HTTP $second_payment_status"
-            cat /tmp/al-fares-payroll-payment-two.json
+            "http://127.0.0.1:5087/api/payroll/periods/$payroll_period_id/items/$payroll_item_id/payments" \
+            > /tmp/al-fares-payroll-final-one.status &
+          final_payment_one_pid=$!
+          curl --silent --output /tmp/al-fares-payroll-final-two.json --write-out '%{http_code}' -X POST \
+            -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
+            -d "$(jq -cn --argjson amount "$remaining_payroll_balance" '{amount:$amount,paymentMethod:"bankTransfer",referenceNumber:"CI-PAY-003",idempotencyKey:"CI-PAY-003-KEY"}')" \
+            "http://127.0.0.1:5087/api/payroll/periods/$payroll_period_id/items/$payroll_item_id/payments" \
+            > /tmp/al-fares-payroll-final-two.status &
+          final_payment_two_pid=$!
+          wait "$final_payment_one_pid"
+          wait "$final_payment_two_pid"
+          final_payment_one_status="$(cat /tmp/al-fares-payroll-final-one.status)"
+          final_payment_two_status="$(cat /tmp/al-fares-payroll-final-two.status)"
+          if ! { [ "$final_payment_one_status" = "201" ] && [ "$final_payment_two_status" = "409" ]; } \
+            && ! { [ "$final_payment_one_status" = "409" ] && [ "$final_payment_two_status" = "201" ]; }; then
+            echo "Concurrent final payroll payments returned HTTP $final_payment_one_status and $final_payment_two_status"
+            cat /tmp/al-fares-payroll-final-one.json /tmp/al-fares-payroll-final-two.json
             cat /tmp/al-fares-api.log
             exit 1
+          fi
+          if [ "$final_payment_one_status" = "201" ]; then
+            cp /tmp/al-fares-payroll-final-one.json /tmp/al-fares-payroll-payment-two.json
+          else
+            cp /tmp/al-fares-payroll-final-two.json /tmp/al-fares-payroll-payment-two.json
           fi
           jq -e '.balanceDue == 0 and .periodStatus == "paid"' /tmp/al-fares-payroll-payment-two.json
 
