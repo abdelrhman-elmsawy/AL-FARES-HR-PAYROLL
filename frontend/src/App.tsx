@@ -1,6 +1,7 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import type { FormEvent } from "react";
 import {
-  Activity, ArrowDownLeft, ArrowUpRight, BadgeDollarSign, Bell, CalendarDays,
+  Activity, ArrowUpRight, BadgeDollarSign, Bell, CalendarDays,
   CheckCircle2, CircleHelp, Clock3, Coffee, FileBarChart, FileText,
   LayoutDashboard, LogOut, Menu, Search, Settings, ShieldCheck, UserRound,
   Users, Wallet, X
@@ -16,7 +17,9 @@ import PayrollPage from "./PayrollPage";
 import EmployeePayslipsPage from "./EmployeePayslipsPage";
 import ReportsPage from "./ReportsPage";
 import LoginPage from "./LoginPage";
-import { LoginResponse } from "./api";
+import { apiRequest, Employee, LoginResponse } from "./api";
+import { DailyAttendanceItem, DailyAttendanceResponse } from "./attendanceTypes";
+import BreaksPage from "./BreaksPage";
 
 type Section = "overview" | "employees" | "employeeSchedules" | "leaves" | "overtime" | "attendance" | "breaks" | "payroll" | "myPayslips" | "finance" | "reports" | "settings";
 
@@ -44,7 +47,7 @@ const sectionTitles: Record<Section, string> = {
 function Brand() {
   return (
     <div className="brand">
-      <div className="brand-mark"><img src="/brand/logo.svg" alt="شعار شركة الفارس" /></div>
+      <div className="brand-mark"><img src={`${import.meta.env.BASE_URL}brand/logo-mark.svg`} alt="شعار شركة الفارس" /></div>
       <div className="brand-copy">
         <strong>الفارس</strong>
         <span>للتجارة واستيراد الأدوات المنزلية</span>
@@ -63,64 +66,142 @@ function EmptyState({ title, detail }: { title: string; detail: string }) {
   );
 }
 
-function Dashboard({ employeeCount }: { employeeCount?: number }) {
-  const cards = [
-    { title: "إجمالي العاملين", value: employeeCount === undefined ? "—" : String(employeeCount), note: employeeCount === undefined ? "سيتم تحميل المؤشر مع بيانات لوحة التحكم" : "عامل مسجل في قاعدة البيانات", icon: Users, tone: "gold" },
-    { title: "الحاضرون الآن", value: "—", note: "لم يتم ربط سجلات الحضور بعد", icon: CheckCircle2, tone: "green" },
-    { title: "المتأخرون اليوم", value: "—", note: "يُحسب حسب سياسة كل عامل", icon: Clock3, tone: "blue" },
-    { title: "طلبات تحتاج مراجعة", value: "—", note: "في انتظار تنفيذ سير الموافقات", icon: ShieldCheck, tone: "sand" }
+function cairoDate() {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Africa/Cairo", year: "numeric", month: "2-digit", day: "2-digit"
+  }).formatToParts(new Date());
+  const values = Object.fromEntries(parts.map(part => [part.type, part.value]));
+  return values.year + "-" + values.month + "-" + values.day;
+}
+function formatDashboardTime(value: string | null) {
+  return value ? new Intl.DateTimeFormat("ar-EG", {
+    timeZone: "Africa/Cairo", hour: "2-digit", minute: "2-digit"
+  }).format(new Date(value)) : "—";
+}
+function attendanceLabel(status: DailyAttendanceItem["status"]) {
+  if (status === null) return "لم يسجل";
+  const labels: Record<Exclude<DailyAttendanceItem["status"], null>, string> = {
+    present: "حاضر", late: "متأخر", absent: "غائب", leave: "إجازة",
+    holiday: "عطلة", restDay: "راحة", incomplete: "غير مكتمل"
+  };
+  return labels[status];
+}
+function Dashboard({ token, employeeMode, canViewFinance, canViewStaff, onNavigate }: {
+  token: string; employeeMode: boolean; canViewFinance: boolean; canViewStaff: boolean;
+  onNavigate: (section: Section) => void;
+}) {
+  const [employees, setEmployees] = useState<Employee[]>([]);
+  const [sessions, setSessions] = useState<DailyAttendanceItem[]>([]);
+  const [mySession, setMySession] = useState<DailyAttendanceItem | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const today = useMemo(cairoDate, []);
+
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setError("");
+    async function load() {
+      try {
+        if (employeeMode) {
+          const own = await apiRequest<DailyAttendanceItem | undefined>("/api/attendance/me", token);
+          if (active) setMySession(own ?? null);
+        } else {
+          const [staff, daily] = await Promise.all([
+            apiRequest<Employee[]>("/api/employees", token),
+            apiRequest<DailyAttendanceResponse>("/api/attendance/daily?workDate=" + encodeURIComponent(today), token)
+          ]);
+          if (active) { setEmployees(staff); setSessions(daily.sessions); }
+        }
+      } catch (err) {
+        if (active) setError(err instanceof Error ? err.message : "تعذر تحميل بيانات لوحة التحكم.");
+      } finally {
+        if (active) setLoading(false);
+      }
+    }
+    void load();
+    return () => { active = false; };
+  }, [token, employeeMode, today]);
+
+  const activeEmployees = employees.filter(item => item.status === "active").length;
+  const present = employeeMode ? (mySession?.checkInUtc ? 1 : 0) : sessions.filter(item => item.checkInUtc !== null).length;
+  const late = employeeMode ? (mySession?.status === "late" ? 1 : 0) : sessions.filter(item => item.status === "late").length;
+  const working = employeeMode ? (mySession?.checkInUtc && !mySession.checkOutUtc ? 1 : 0)
+    : sessions.filter(item => item.checkInUtc !== null && item.checkOutUtc === null).length;
+  const cards = employeeMode ? [
+    { title: "حالة حضورك اليوم", value: loading ? "—" : mySession ? attendanceLabel(mySession.status) : "لم تسجل", note: today, icon: CheckCircle2, tone: "green" },
+    { title: "وقت الحضور", value: loading ? "—" : formatDashboardTime(mySession?.checkInUtc ?? null), note: "بتوقيت القاهرة", icon: Clock3, tone: "blue" },
+    { title: "وقت الانصراف", value: loading ? "—" : formatDashboardTime(mySession?.checkOutUtc ?? null), note: "بتوقيت القاهرة", icon: LogOut, tone: "gold" },
+    { title: "خروج مفتوح", value: loading ? "—" : String(mySession?.openBreakCount ?? 0), note: "الغداء والاستئذان", icon: Coffee, tone: "sand" }
+  ] : [
+    { title: "العاملون النشطون", value: loading ? "—" : String(activeEmployees), note: "من ملفات العاملين", icon: Users, tone: "gold" },
+    { title: "سجلوا الحضور", value: loading ? "—" : String(present), note: "حسب سجلات اليوم", icon: CheckCircle2, tone: "green" },
+    { title: "المتأخرون", value: loading ? "—" : String(late), note: "حسب حالة سجل الحضور", icon: Clock3, tone: "blue" },
+    { title: "لم يسجلوا الانصراف", value: loading ? "—" : String(working), note: "جلسات حضور مفتوحة", icon: Activity, tone: "sand" }
   ];
-  return (
-    <>
-      <div className="welcome-row">
-        <div>
-          <p className="eyebrow">نظرة عامة</p>
-          <h2>أهلاً بك في نظام الفارس</h2>
-          <p className="muted">إدارة العاملين والحضور والحسابات من مكان واحد.</p>
-        </div>
-        <div className="date-chip"><CalendarDays size={17} /><span>لوحة متابعة الشركة</span></div>
-      </div>
-      <div className="stats-grid">
-        {cards.map(({ title, value, note, icon: Icon, tone }) => (
-          <article className="stat-card" key={title}>
-            <div className={`stat-icon ${tone}`}><Icon size={21} /></div>
-            <span className="stat-title">{title}</span>
-            <strong className="stat-value">{value}</strong>
-            <span className="stat-note">{note}</span>
-          </article>
-        ))}
-      </div>
-      <div className="dashboard-grid">
-        <section className="panel attendance-panel">
-          <div className="panel-heading">
-            <div><h3>حركة الحضور اليوم</h3><p>ملخص تسجيل الحضور والانصراف</p></div>
-          </div>
-          <EmptyState title="وحدة الحضور قيد التنفيذ" detail="سيتم عرض حركات الحضور والانصراف الحقيقية بعد استكمال API الحضور والورديات." />
-        </section>
-        <section className="panel finance-panel">
-          <div className="panel-heading">
-            <div><h3>ملخص الحسابات</h3><p>المستحقات والمسحوبات والمدفوعات</p></div>
-            <Wallet size={19} className="panel-muted-icon" />
-          </div>
-          <div className="finance-lines">
-            <div><span><ArrowUpRight size={16} /> مستحقات العاملين</span><strong>— ج.م</strong></div>
-            <div><span><ArrowDownLeft size={16} /> السُلف والمسحوبات</span><strong>— ج.م</strong></div>
-            <div><span><CheckCircle2 size={16} /> المدفوع فعلياً</span><strong>— ج.م</strong></div>
-          </div>
-          <p className="privacy-note"><ShieldCheck size={15} /> لا تظهر أرقام مالية قبل ربط دفتر الحسابات.</p>
-        </section>
-      </div>
-      <section className="panel quick-panel">
-        <div className="panel-heading"><div><h3>الوصول السريع</h3><p>الأقسام الأساسية لإدارة العمل اليومي</p></div></div>
-        <div className="quick-actions">
-          <div><Users /><strong>إدارة العاملين</strong><span>ملفات العاملين وأنظمة الأجور</span></div>
-          <div><Clock3 /><strong>تسجيل حضور</strong><span>قيد التنفيذ</span></div>
-          <div><ArrowDownLeft /><strong>تسجيل مسحوب</strong><span>قيد التنفيذ</span></div>
-          <div><FileBarChart /><strong>كشف المرتبات</strong><span>قيد التنفيذ</span></div>
-        </div>
-      </section>
-    </>
+  const shortcutItems = employeeMode ? [
+    { label: "الغداء والاستئذان", detail: "تسجيل خروج وعودة", icon: Coffee, section: "breaks" as Section },
+    { label: "طلبات الإجازات", detail: "متابعة طلباتك", icon: CalendarDays, section: "leaves" as Section },
+    { label: "العمل الإضافي", detail: "طلبات الساعات الإضافية", icon: Clock3, section: "overtime" as Section },
+    { label: "قسائم راتبي", detail: "عرض قسائم الراتب", icon: FileText, section: "myPayslips" as Section }
+  ] : canViewFinance ? [
+    { label: "إدارة العاملين", detail: "الملفات وأنظمة الأجور", icon: Users, section: "employees" as Section },
+    { label: "الحضور والانصراف", detail: "السجل اليومي", icon: Clock3, section: "attendance" as Section },
+    { label: "المرتبات", detail: "الحساب والاعتماد والصرف", icon: Wallet, section: "payroll" as Section },
+    { label: "الدفتر المالي", detail: "السلف والمسحوبات", icon: BadgeDollarSign, section: "finance" as Section }
+  ] : [
+    { label: "إدارة العاملين", detail: "ملفات العاملين", icon: Users, section: "employees" as Section },
+    { label: "الحضور والانصراف", detail: "السجل اليومي", icon: Clock3, section: "attendance" as Section },
+    { label: "الغداء والاستئذان", detail: "الخروج والعودة", icon: Coffee, section: "breaks" as Section },
+    { label: "طلبات الإجازات", detail: "المراجعة والمتابعة", icon: CalendarDays, section: "leaves" as Section }
+  ];
+  const shortcuts = shortcutItems.filter(item =>
+    item.section === "attendance" || item.section === "breaks" ||
+    (item.section === "employees" && canViewStaff) ||
+    (item.section === "finance" && canViewFinance) ||
+    (item.section === "payroll" && canViewFinance) ||
+    (item.section === "leaves" && (canViewStaff || employeeMode)) ||
+    ((item.section === "overtime" || item.section === "myPayslips") && employeeMode)
   );
+  const visibleSessions = employeeMode ? (mySession ? [mySession] : []) : sessions;
+
+  return <>
+    <div className="welcome-row">
+      <div><p className="eyebrow">{employeeMode ? "بوابة العامل" : "نظرة عامة"}</p>
+        <h2>{employeeMode ? "مرحباً بك في بوابة الفارس" : "أهلاً بك في نظام الفارس"}</h2>
+        <p className="muted">{employeeMode ? "تابع حضورك وطلباتك وقسائم راتبك." : "متابعة العاملين والحضور والإدارة اليومية من مكان واحد."}</p>
+      </div>
+      <div className="date-chip"><CalendarDays size={17} /><span>{today}</span></div>
+    </div>
+    <div className="stats-grid">{cards.map(({ title, value, note, icon: Icon, tone }) =>
+      <article className="stat-card" key={title}><div className={"stat-icon " + tone}><Icon size={21} /></div>
+        <span className="stat-title">{title}</span><strong className="stat-value">{value}</strong><span className="stat-note">{note}</span>
+      </article>)}</div>
+    {error && <div className="inline-error" role="alert">{error} — تحقق من اتصال الخدمة ثم أعد تحميل الصفحة.</div>}
+    <section className="panel dashboard-attendance-panel">
+      <div className="panel-heading"><div><h3>{employeeMode ? "حركة حضورك اليوم" : "ملخص الحضور اليوم"}</h3>
+        <p>{loading ? "جارٍ تحميل البيانات..." : today + " · " + visibleSessions.length + " سجل"}</p></div>
+        <button className="text-button" type="button" onClick={() => onNavigate(employeeMode ? "breaks" : "attendance")}>فتح التفاصيل <ArrowUpRight size={15} /></button>
+      </div>
+      {loading ? <div className="table-message">جارٍ تحميل سجلات اليوم...</div> :
+        visibleSessions.length === 0 ? <EmptyState title={employeeMode ? "لا يوجد سجل حضور اليوم" : "لا توجد سجلات حضور بعد"}
+          detail={employeeMode ? "سيظهر سجل حضورك هنا بعد تسجيل الحضور." : "أضف العاملين وحدد الورديات ثم ابدأ تسجيل الحضور."} /> :
+        <div className="table-wrap"><table className="employees-table"><thead><tr>
+          {!employeeMode && <th>العامل</th>}<th>الحضور</th><th>الانصراف</th><th>الحالة</th><th>الخروج المفتوح</th>
+        </tr></thead><tbody>{visibleSessions.slice(0, 8).map(item => <tr key={item.employeeId}>
+          {!employeeMode && <td><strong>{item.employeeName}</strong><small>{item.employeeCode}</small></td>}
+          <td>{formatDashboardTime(item.checkInUtc)}</td><td>{formatDashboardTime(item.checkOutUtc)}</td>
+          <td>{attendanceLabel(item.status)}</td><td>{item.openBreakCount}</td>
+        </tr>)}</tbody></table></div>}
+    </section>
+    <section className="panel quick-panel"><div className="panel-heading"><div><h3>الوصول السريع</h3><p>انتقل مباشرة إلى الوظائف المتاحة لحسابك</p></div></div>
+      <div className="quick-actions">{shortcuts.map(({ label, detail, icon: Icon, section }) =>
+        <button className="dashboard-shortcut" key={section} type="button" onClick={() => onNavigate(section)}>
+          <Icon /><strong>{label}</strong><span>{detail}</span>
+        </button>)}
+      </div>
+    </section>
+  </>;
 }
 
 function SectionPlaceholder({ section }: { section: Section }) {
@@ -158,9 +239,10 @@ export default function App() {
   const canAccessInternalApp = canViewStaffOperations || canViewFinance;
   const visibleNavigation = navigation.filter(item => {
     if (!canAccessInternalApp
-      && !["overview", "myPayslips"].includes(item.id)
+      && !["overview", "myPayslips", "breaks"].includes(item.id)
       && !(canViewMyPayslips && ["leaves", "overtime"].includes(item.id))) return false;
     if (item.id === "myPayslips") return canViewMyPayslips;
+    if (item.id === "breaks") return session?.user.roles.some(role => ["Manager", "Supervisor", "Employee"].includes(role)) ?? false;
     if (item.id === "employees") return canViewStaffOperations;
     if (item.id === "finance") return canViewFinance;
     if (item.id === "payroll") return canViewPayroll;
@@ -232,7 +314,7 @@ export default function App() {
           </div>
         </header>
         <div className="page-content">
-          {active === "overview" && <Dashboard />}
+          {active === "overview" && <Dashboard token={session.accessToken} employeeMode={session.user.roles.includes("Employee")} canViewFinance={canViewFinance} canViewStaff={canViewStaffOperations} onNavigate={setActive} />}
           {active === "employees" && <EmployeesPage token={session.accessToken} canManage={canManageEmployees} />}
           {active === "employeeSchedules" && <EmployeeSchedulesPage token={session.accessToken} canManage={canManageEmployees} />}
           {active === "leaves" && <LeaveManagementPage
@@ -257,6 +339,7 @@ export default function App() {
           />}
           {active === "finance" && <FinancePage token={session.accessToken} canCreate={canManageEmployees || session.user.roles.includes("Accountant")} canReview={canManageEmployees} />}
           {active === "reports" && <ReportsPage token={session.accessToken} />}
+          {active === "breaks" && <BreaksPage token={session.accessToken} employeeMode={session.user.roles.includes("Employee")} canViewAll={session.user.roles.includes("Manager") || session.user.roles.includes("Supervisor")} />}
           {active === "attendance" && <AttendancePage
             token={session.accessToken}
             canRecord={session.user.roles.includes("Manager") || session.user.roles.includes("Supervisor")}
@@ -265,8 +348,8 @@ export default function App() {
             token={session.accessToken}
             canManage={session.user.roles.includes("Manager")}
           />}
-          {!["overview", "employees", "employeeSchedules", "leaves", "overtime", "payroll", "myPayslips", "finance", "reports", "attendance", "settings"].includes(active) && <SectionPlaceholder section={current.id} />}
-          <footer className="footer"><span>© {new Date().getFullYear()} شركة الفارس</span><span>نظام إدارة العاملين والمرتبات <b>•</b> الإصدار التأسيسي</span></footer>
+          {!["overview", "employees", "employeeSchedules", "leaves", "overtime", "payroll", "myPayslips", "finance", "reports", "attendance", "breaks", "settings"].includes(active) && <SectionPlaceholder section={current.id} />}
+          <footer className="footer"><span>© {new Date().getFullYear()} شركة الفارس</span><span>نظام إدارة العاملين والمرتبات</span><span className="developer-credit">تطوير وبرمجة: <a href="https://abdelrhman-elmsawy.github.io/" target="_blank" rel="noreferrer">Abdelrhman Elmsawy</a></span></footer>
         </div>
       </main>
     </div>
