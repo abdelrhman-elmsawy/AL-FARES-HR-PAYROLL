@@ -148,7 +148,17 @@ public static class AttendanceEndpoints
                     item.Breaks.Count(breakRecord => breakRecord.Status == BreakStatus.Completed)))
                 .ToListAsync(cancellationToken);
 
-            var sessionByEmployee = sessions.ToDictionary(item => item.EmployeeId);
+            // The domain permits multiple work sessions per employee/day. The daily
+            // dashboard has one row per employee, so show the active session when present;
+            // otherwise show the most recent completed session. The report endpoint retains all sessions.
+            var sessionByEmployee = sessions
+                .GroupBy(item => item.EmployeeId)
+                .ToDictionary(
+                    group => group.Key,
+                    group => group
+                        .OrderByDescending(item => item.CheckOutUtc is null)
+                        .ThenByDescending(item => item.CheckInUtc)
+                        .First());
             var rows = employees.Select(employee =>
                 sessionByEmployee.TryGetValue(employee.Id, out var session)
                     ? session
