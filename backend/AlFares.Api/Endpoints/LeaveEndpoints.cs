@@ -1,8 +1,10 @@
+using System.Data;
 using System.Security.Claims;
 using System.Text.Json;
 using AlFares.Api.Data;
 using AlFares.Api.Domain;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 
 namespace AlFares.Api.Endpoints;
 
@@ -255,6 +257,9 @@ public static class LeaveEndpoints
                     ["decision"] = ["القرار يجب أن يكون approved أو rejected."]
                 });
 
+            await using var transaction = await db.Database.BeginTransactionAsync(
+                IsolationLevel.Serializable, cancellationToken);
+
             var leaveRequest = await db.LeaveRequests
                 .Include(item => item.Employee)
                 .Include(item => item.LeaveType)
@@ -311,7 +316,23 @@ public static class LeaveEndpoints
                 })
             });
 
-            await db.SaveChangesAsync(cancellationToken);
+            try
+            {
+                await db.SaveChangesAsync(cancellationToken);
+                await transaction.CommitAsync(cancellationToken);
+            }
+            catch (DbUpdateException exception) when (
+                exception.InnerException is PostgresException { SqlState: "40001" })
+            {
+                await transaction.RollbackAsync(cancellationToken);
+                return Results.Conflict(new { message = "تمت مراجعة طلب إجازة متزامن؛ حدّث الطلبات وحاول مرة أخرى." });
+            }
+            catch (PostgresException exception) when (exception.SqlState == "40001")
+            {
+                await transaction.RollbackAsync(cancellationToken);
+                return Results.Conflict(new { message = "تمت مراجعة طلب إجازة متزامن؛ حدّث الطلبات وحاول مرة أخرى." });
+            }
+
             return Results.Ok(new
             {
                 leaveRequest.Id,
