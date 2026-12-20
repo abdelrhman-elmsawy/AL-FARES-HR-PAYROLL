@@ -12,16 +12,18 @@ The current Free plan advertises one website (5 GB storage, 256 MB RAM) and one 
 
 **Important:** MonsterASP's Terms restrict Free hosting to development, testing, learning, and evaluation. Free plans are not intended or permitted for production workloads or processing personal data. Use synthetic demo employees and fake payroll records only. Do not enter real employee names, phone numbers, attendance, salaries, payroll or other personal information.
 
-## 1. Create the free website
+## 1. Use the existing free website
 
-1. Sign in to MonsterASP Control Panel and create one **Free** website.
-2. Choose the ASP.NET Core / .NET 10 runtime and a free `runasp.net` or `tryasp.net` subdomain.
-3. Keep the site in the EU datacenter used by the Free plan.
-4. In the website's GitHub Deploy section, connect the repository:
+The MonsterASP account already has this website, and its dashboard currently reports it as Enabled on the Free plan with 256 MB RAM and 5 GB storage:
+
+- Website: `al-fares-hr-payroll.flyasp.net`
+- Runtime selected in Scripting: `.NET 10.x` (x86)
+
+Do not create another website; the Free plan includes only one. Open this existing website in the Control Panel, then open its **Git deploy** section. Connect the repository:
    `https://github.com/abdelrhman-elmsawy/AL-FARES-HR-PAYROLL.git`
-5. Select branch `main`, deployment type **Build .NET app**, and project:
+1. Select branch `main`, deployment type **Build .NET app**, and project:
    `backend/AlFares.Api/AlFares.Api.csproj`
-6. Use **Pull latest** to fetch the code. The site is not changed until you click **Build & Publish**.
+2. Use **Pull latest** to fetch the code. The site is not changed until you click **Build & Publish**.
 
 The project targets .NET 10 and explicitly uses the IIS in-process hosting model. The baseline SQL file is included in the published output.
 
