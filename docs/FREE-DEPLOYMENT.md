@@ -37,7 +37,7 @@ The free PostgreSQL database has a 1 GB storage limit. Remote access for externa
 
 ## 3. Configure the API
 
-In the MonsterASP website's **Environment Variables** settings, add the following values. The settings are per website and apply after the next application start.
+In the MonsterASP website, open **Scripting → Environment variables** and add the following values. They are per website; after saving them, click **Restart application** so ASP.NET Core reads the new settings. Also set `ASPNETCORE_ENVIRONMENT=Production`.
 
 | Variable | Value |
 | --- | --- |
