@@ -2,7 +2,7 @@
 -- Review existing duplicate ReversesTransactionId values before applying to an existing database.
 BEGIN;
 
-DO $
+DO $reversal_check$
 BEGIN
     IF EXISTS (
         SELECT 1
@@ -13,7 +13,7 @@ BEGIN
     ) THEN
         RAISE EXCEPTION 'Cannot add reversal uniqueness: duplicate reversal records already exist.';
     END IF;
-END $;
+END $reversal_check$;
 
 CREATE UNIQUE INDEX IF NOT EXISTS "IX_financial_transactions_ReversesTransactionId"
     ON financial_transactions ("ReversesTransactionId")
