@@ -698,11 +698,13 @@ public static class PayrollEndpoints
 
                 if (existingPayment is not null)
                 {
+                    var allocation = existingPayment.Allocations.FirstOrDefault();
                     var sameAllocation = existingPayment.Allocations.Count == 1
-                        && existingPayment.Allocations[0].PayrollItemId == payrollItem.Id
-                        && existingPayment.Allocations[0].Amount == amount
-                        && existingPayment.Allocations[0].PayrollItem.PayrollPeriodId == period.Id
-                        && existingPayment.Allocations[0].PayrollItem.PayrollPeriod.CompanyId == companyId;
+                        && allocation is not null
+                        && allocation.PayrollItemId == payrollItem.Id
+                        && allocation.Amount == amount
+                        && allocation.PayrollItem.PayrollPeriodId == period.Id
+                        && allocation.PayrollItem.PayrollPeriod.CompanyId == companyId;
                     var sameRequest = sameAllocation
                         && existingPayment.EmployeeId == payrollItem.EmployeeId
                         && existingPayment.Amount == amount
