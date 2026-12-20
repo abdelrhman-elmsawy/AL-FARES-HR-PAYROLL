@@ -405,16 +405,33 @@ jobs:
           test -n "$session_id" && test "$session_id" != "null"
           jq -e '.status == "late" and .scheduledStartLocal == "00:00:00"' /tmp/al-fares-check-in.json
 
-          break_status="$(curl --silent --output /tmp/al-fares-break.json --write-out '%{http_code}' \
-            -X POST -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
-            -d '{"type":"lunch","reason":"CI lunch test"}' \
-            "http://127.0.0.1:5087/api/attendance/$session_id/breaks/start")"
-          if [ "$break_status" != "201" ]; then
-            cat /tmp/al-fares-break.json
+          break_request='{"type":"lunch","reason":"CI lunch test"}'
+          curl --silent --output /tmp/al-fares-break-one.json --write-out '%{http_code}' -X POST \
+            -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
+            -d "$break_request" "http://127.0.0.1:5087/api/attendance/$session_id/breaks/start" \
+            > /tmp/al-fares-break-one.status &
+          break_one_pid=$!
+          curl --silent --output /tmp/al-fares-break-two.json --write-out '%{http_code}' -X POST \
+            -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
+            -d "$break_request" "http://127.0.0.1:5087/api/attendance/$session_id/breaks/start" \
+            > /tmp/al-fares-break-two.status &
+          break_two_pid=$!
+          wait "$break_one_pid"
+          wait "$break_two_pid"
+          break_one_status="$(cat /tmp/al-fares-break-one.status)"
+          break_two_status="$(cat /tmp/al-fares-break-two.status)"
+          if ! { [ "$break_one_status" = "201" ] && [ "$break_two_status" = "409" ]; } \
+            && ! { [ "$break_one_status" = "409" ] && [ "$break_two_status" = "201" ]; }; then
+            echo "Concurrent break starts returned HTTP $break_one_status and $break_two_status"
+            cat /tmp/al-fares-break-one.json /tmp/al-fares-break-two.json
             cat /tmp/al-fares-api.log
             exit 1
           fi
-          break_id="$(jq -r '.id' /tmp/al-fares-break.json)"
+          if [ "$break_one_status" = "201" ]; then
+            break_id="$(jq -r '.id' /tmp/al-fares-break-one.json)"
+          else
+            break_id="$(jq -r '.id' /tmp/al-fares-break-two.json)"
+          fi
           test -n "$break_id" && test "$break_id" != "null"
 
           break_end_status="$(curl --silent --output /tmp/al-fares-break-ended.json --write-out '%{http_code}' -X POST \
@@ -451,17 +468,33 @@ jobs:
           curl --silent --show-error --fail -H "Authorization: Bearer $employee_token" \
             http://127.0.0.1:5087/api/attendance/me > /tmp/al-fares-employee-today.json
           jq -e --arg employee "$employee_id" '.employeeId == $employee and .checkOutUtc != null' /tmp/al-fares-employee-today.json
-          overtime_request_status="$(curl --silent --output /tmp/al-fares-employee-overtime-created.json --write-out '%{http_code}' -X POST \
+          overtime_request='{"requestedHours":1,"reason":"CI employee self-service overtime"}'
+          curl --silent --output /tmp/al-fares-overtime-one.json --write-out '%{http_code}' -X POST \
             -H "Authorization: Bearer $employee_token" -H "Content-Type: application/json" \
-            -d '{"requestedHours":1,"reason":"CI employee self-service overtime"}' \
-            "http://127.0.0.1:5087/api/overtime/sessions/$session_id/requests")"
-          if [ "$overtime_request_status" != "201" ]; then
-            echo "Employee self-service overtime returned HTTP $overtime_request_status"
-            cat /tmp/al-fares-employee-overtime-created.json
+            -d "$overtime_request" "http://127.0.0.1:5087/api/overtime/sessions/$session_id/requests" \
+            > /tmp/al-fares-overtime-one.status &
+          overtime_one_pid=$!
+          curl --silent --output /tmp/al-fares-overtime-two.json --write-out '%{http_code}' -X POST \
+            -H "Authorization: Bearer $employee_token" -H "Content-Type: application/json" \
+            -d "$overtime_request" "http://127.0.0.1:5087/api/overtime/sessions/$session_id/requests" \
+            > /tmp/al-fares-overtime-two.status &
+          overtime_two_pid=$!
+          wait "$overtime_one_pid"
+          wait "$overtime_two_pid"
+          overtime_one_status="$(cat /tmp/al-fares-overtime-one.status)"
+          overtime_two_status="$(cat /tmp/al-fares-overtime-two.status)"
+          if ! { [ "$overtime_one_status" = "201" ] && [ "$overtime_two_status" = "409" ]; } \
+            && ! { [ "$overtime_one_status" = "409" ] && [ "$overtime_two_status" = "201" ]; }; then
+            echo "Concurrent overtime requests returned HTTP $overtime_one_status and $overtime_two_status"
+            cat /tmp/al-fares-overtime-one.json /tmp/al-fares-overtime-two.json
             cat /tmp/al-fares-api.log
             exit 1
           fi
-          overtime_request_id="$(jq -r '.id' /tmp/al-fares-employee-overtime-created.json)"
+          if [ "$overtime_one_status" = "201" ]; then
+            overtime_request_id="$(jq -r '.id' /tmp/al-fares-overtime-one.json)"
+          else
+            overtime_request_id="$(jq -r '.id' /tmp/al-fares-overtime-two.json)"
+          fi
           curl --silent --show-error --fail -H "Authorization: Bearer $employee_token" \
             "http://127.0.0.1:5087/api/overtime/records?from=$work_date&to=$work_date" > /tmp/al-fares-employee-overtime-list.json
           jq -e --arg id "$overtime_request_id" --arg employee "$employee_id" \
