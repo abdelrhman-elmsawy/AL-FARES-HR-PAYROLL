@@ -3,62 +3,93 @@
 ## Architecture
 
 - Frontend: GitHub Pages, using the repository project URL.
-- Backend: Render Web Service, Docker runtime, branch `main`.
-- Database: Render PostgreSQL Free, in the same Frankfurt region as the API.
+- Backend: MonsterASP.NET Free, ASP.NET Core .NET 10 hosted on IIS.
+- Database: the single free PostgreSQL 18 database included with MonsterASP.
 
-## Free plan limitations
+## Free plan limits and safety
 
-- A free Render web service spins down after 15 minutes without inbound traffic and may take about a minute to wake on the next request.
-- A free Render PostgreSQL database has 1 GB of storage and expires 30 days after creation. It has no managed backups; after expiry, it becomes inaccessible, and Render deletes it after the 14-day grace period unless upgraded.
-- Do not use this setup for real employee records, personal data, payroll or production workloads. Use synthetic test data only.
-- Render may require payment information on the account before it allows a free Postgres database to be created. Select only the `Free` plan; do not choose a paid plan.
+The current Free plan advertises one website (5 GB storage, 256 MB RAM) and one database up to 1 GB, with no credit card required. Free websites use a `runasp.net` or `tryasp.net` subdomain. HTTPS must be requested from support on the Free plan. GitHub deployment is supported, but Free accounts use manual **Pull latest → Build & Publish**; automatic deploy on each push is a Premium feature. The Free plan does not include automatic daily backups, e-mail hosting, custom domains, or an availability guarantee. Traffic and features are limited.
 
-## Create the database
+**Important:** MonsterASP's Terms restrict Free hosting to development, testing, learning, and evaluation. Free plans are not intended or permitted for production workloads or processing personal data. Use synthetic demo employees and fake payroll records only. Do not enter real employee names, phone numbers, attendance, salaries, payroll or other personal information.
 
-1. In Render, open **My Workspace → New → PostgreSQL**.
-2. Name it `al-fares-hr-db`, select **Free**, choose **Frankfurt**, and create it.
-3. Copy the database's **Internal Database URL** from its Connect panel. Keep it private.
-4. Do not store any real employee or payroll data in this 30-day evaluation database.
+## 1. Create the free website
 
-## Create the API web service
+1. Sign in to MonsterASP Control Panel and create one **Free** website.
+2. Choose the ASP.NET Core / .NET 10 runtime and a free `runasp.net` or `tryasp.net` subdomain.
+3. Keep the site in the EU datacenter used by the Free plan.
+4. In the website's GitHub Deploy section, connect the repository:
+   `https://github.com/abdelrhman-elmsawy/AL-FARES-HR-PAYROLL.git`
+5. Select branch `main`, deployment type **Build .NET app**, and project:
+   `backend/AlFares.Api/AlFares.Api.csproj`
+6. Use **Pull latest** to fetch the code. The site is not changed until you click **Build & Publish**.
 
-1. In Render, open **My Workspace → New → Web Service** and connect the public repository `https://github.com/abdelrhman-elmsawy/AL-FARES-HR-PAYROLL`.
-2. Select branch `main`, runtime **Docker**, plan **Free**, and region **Frankfurt**.
-3. Set the Dockerfile path to `backend/AlFares.Api/Dockerfile` and Docker context to the repository root (`.`).
-4. Set the health check path to `/health`.
-5. Add these environment variables in Render (never commit them):
+The project targets .NET 10 and explicitly uses the IIS in-process hosting model. The baseline SQL file is included in the published output.
+
+## 2. Create PostgreSQL
+
+1. In the same MonsterASP Control Panel, create the single included database and choose **PostgreSQL 18**.
+2. Open the database's connection details and copy its internal Npgsql connection string. Use the internal hostname for the website-to-database connection; do not use a public remote hostname unless connecting from your own computer.
+3. Keep the connection string private. Do not commit it to GitHub.
+
+The free PostgreSQL database has a 1 GB storage limit. Remote access for external tools such as pgAdmin or DBeaver must be enabled in the Control Panel if you need it. The database is pooled through PgBouncer in transaction mode.
+
+## 3. Configure the API
+
+In the MonsterASP website's **Environment Variables** settings, add the following values. The settings are per website and apply after the next application start.
 
 | Variable | Value |
 | --- | --- |
-| `ConnectionStrings__DefaultConnection` | The Postgres Internal Database URL |
+| `ConnectionStrings__DefaultConnection` | The private internal Npgsql connection string from MonsterASP |
 | `Jwt__SigningKey` | A unique random secret of at least 32 UTF-8 bytes |
 | `Jwt__Issuer` | `AlFares.HR` |
 | `Jwt__Audience` | `AlFares.HR.Client` |
-| `Bootstrap__ManagerUsername` | The first manager's username |
-| `Bootstrap__ManagerPassword` | A unique password of 12+ characters meeting the configured password policy |
+| `Bootstrap__ManagerUsername` | A username for the initial manager |
+| `Bootstrap__ManagerPassword` | A unique password of 12+ characters with uppercase, lowercase, digit and symbol |
 | `Bootstrap__CompanyName` | `شركة الفارس لتجارة واستيراد الأدوات المنزلية` |
 | `Frontend__Origin` | `https://abdelrhman-elmsawy.github.io` |
 | `Database__ApplyBaselineSchema` | `true` |
-| `ForwardedHeaders__Enabled` | `true` |
 
-The container includes `backend/database/001_initial_schema.sql`. When the API starts with `Database__ApplyBaselineSchema=true`, it applies the baseline only if the public database schema has zero tables. If it finds a partially initialized schema, startup fails rather than changing it silently. The baseline script is not a versioned migration system; future schema changes require reviewed migrations.
+The first startup applies `backend/database/001_initial_schema.sql` only when the database's public schema is completely empty. It checks for the baseline's 27 tables and does not overwrite an existing database. If it finds a partially initialized schema (1–26 tables), startup fails safely; stop and inspect the database instead of deleting tables or data.
 
-Render supplies `PORT` automatically. The API binds to it and trusts forwarded protocol headers only when `ForwardedHeaders__Enabled=true`, which should be set only on the Render-hosted service behind Render's proxy.
+After the first successful initialization, the same setting can remain `true`: later starts detect the existing schema and skip the SQL. This is a one-time baseline initializer, not a replacement for versioned migrations when the schema changes in future commits.
 
-## Connect GitHub Pages to the API
+Never put secrets in `.env.example`, GitHub variables, source code, or commits. Enter them only in the MonsterASP control panel.
 
-1. After the Render API deploy is live, verify `https://YOUR-API.onrender.com/health` and `/health/database`.
-2. In GitHub repository **Settings → Secrets and variables → Actions → Variables**, create `VITE_API_BASE_URL` with the API origin only, for example `https://YOUR-API.onrender.com` (no trailing slash and no `/api`).
-3. In **Settings → Pages → Build and deployment**, choose **GitHub Actions** as the source.
-4. Run **Deploy GitHub Pages** from Actions. It will also run after frontend changes on `main` once the variable is configured.
+## 4. Enable HTTPS for the API
 
-The frontend is built with the project base path `/AL-FARES-HR-PAYROLL/`. The API CORS origin is the GitHub Pages site origin without the repository path.
+On the Free plan, HTTPS for the free subdomain requires a support ticket. Ask MonsterASP support to activate a free Let's Encrypt certificate for the API website. Do not connect the frontend or send credentials until the HTTPS URL works.
 
-## Ongoing updates
+After activation, verify:
 
-- Frontend: auto-deploys through GitHub Actions after relevant pushes to `main`, once `VITE_API_BASE_URL` exists.
-- Backend: Render automatically deploys changes from `main`.
-- Database: do not rerun the baseline script over an existing schema. Apply reviewed, versioned SQL migrations for later schema updates.
-- Before the free Postgres database expires, export any test data you need. The free database has no backup service.
+- `https://YOUR-SITE.runasp.net/health`
+- `https://YOUR-SITE.runasp.net/health/database`
 
-Never commit secrets, database connection strings, passwords, real employee data or payroll records.
+The first endpoint should return `status: ok`; the second should return `status: connected` and `provider: PostgreSQL`.
+
+## 5. Connect GitHub Pages
+
+1. In the GitHub repository, open **Settings → Pages → Build and deployment** and choose **GitHub Actions** as the source.
+2. Open **Settings → Secrets and variables → Actions → Variables** and create:
+   - Name: `VITE_API_BASE_URL`
+   - Value: the HTTPS API origin only, e.g. `https://YOUR-SITE.runasp.net` (no trailing slash and no `/api`).
+3. Run the **Deploy GitHub Pages** workflow from the Actions tab.
+4. Open the project page:
+   `https://abdelrhman-elmsawy.github.io/AL-FARES-HR-PAYROLL/`
+
+The Pages workflow builds the React frontend with the repository base path and embeds `VITE_API_BASE_URL`. The API's `Frontend__Origin` must be the Pages origin only, without the repository path.
+
+## 6. Future updates
+
+- Frontend changes on `main`: GitHub Actions builds and deploys GitHub Pages automatically.
+- Backend changes on `main`: in MonsterASP GitHub Deploy, click **Pull latest**, then **Build & Publish**. Free plan does not automatically publish each Git push.
+- Database schema changes: apply a reviewed, versioned SQL migration before deploying code that depends on it. Do not re-run the initial schema over an existing database.
+
+## 7. Final checks
+
+Use only fake test data on the Free plan. Verify manager sign-in, employee creation, attendance check-in/out, schedule editing, leave/overtime review, finance transactions, payroll calculation and payslip access before treating the demo as ready to show.
+
+Official references:
+- [MonsterASP Free ASP.NET hosting and plan limits](https://www.monsterasp.net/ASP.NET-Freehosting/)
+- [MonsterASP GitHub deployment](https://www.monsterasp.net/GitHub-Deploy/)
+- [MonsterASP PostgreSQL hosting](https://www.monsterasp.net/PostgreSQL-Hosting/)
+- [MonsterASP Terms of Service](https://www.monsterasp.net/Terms/)
