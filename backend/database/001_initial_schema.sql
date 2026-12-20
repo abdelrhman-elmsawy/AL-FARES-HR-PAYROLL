@@ -166,6 +166,7 @@ CREATE TABLE IF NOT EXISTS break_records (
     CONSTRAINT "ck_break_record_end_after_start" CHECK ("EndedAtUtc" IS NULL OR "EndedAtUtc" >= "StartedAtUtc")
 );
 CREATE INDEX IF NOT EXISTS "IX_break_records_SessionId_StartedAtUtc" ON break_records ("AttendanceSessionId", "StartedAtUtc");
+CREATE UNIQUE INDEX IF NOT EXISTS "IX_break_records_OneOpenPerSession" ON break_records ("AttendanceSessionId") WHERE "Status" = 1;
 
 CREATE TABLE IF NOT EXISTS financial_transactions (
     "Id" uuid PRIMARY KEY,
@@ -365,3 +366,4 @@ CREATE TABLE IF NOT EXISTS overtime_records (
     "ReviewedAtUtc" timestamptz
 );
 CREATE INDEX IF NOT EXISTS "IX_overtime_records_SessionId_RequestedAtUtc" ON overtime_records ("AttendanceSessionId", "RequestedAtUtc");
+CREATE UNIQUE INDEX IF NOT EXISTS "IX_overtime_records_OneActivePerSession" ON overtime_records ("AttendanceSessionId") WHERE "Status" IN (1, 2);
