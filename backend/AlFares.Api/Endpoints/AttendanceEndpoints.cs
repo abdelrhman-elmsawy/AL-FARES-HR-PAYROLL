@@ -631,7 +631,9 @@ public static class AttendanceEndpoints
         if (verification == PasswordVerificationResult.Failed)
         {
             await db.EmployeeAttendancePins
-                .Where(item => item.Id == pinRecord.Id && item.IsActive)
+                .Where(item => item.Id == pinRecord.Id
+                    && item.IsActive
+                    && item.PinHash == pinRecord.PinHash)
                 .ExecuteUpdateAsync(setters => setters
                     .SetProperty(item => item.FailedAttempts,
                         item => item.FailedAttempts >= 4 ? 0 : item.FailedAttempts + 1)
@@ -643,13 +645,28 @@ public static class AttendanceEndpoints
             return Results.Unauthorized();
         }
 
-        if (verification == PasswordVerificationResult.SuccessRehashNeeded)
-            pinRecord.PinHash = hasher.HashPassword(pinRecord, request.Pin);
+        var successfulPinUpdate = db.EmployeeAttendancePins
+            .Where(item => item.Id == pinRecord.Id
+                && item.IsActive
+                && item.PinHash == pinRecord.PinHash
+                && (item.LockedUntilUtc == null || item.LockedUntilUtc <= now));
 
-        pinRecord.FailedAttempts = 0;
-        pinRecord.LockedUntilUtc = null;
-        pinRecord.UpdatedAtUtc = now;
-        await db.SaveChangesAsync(cancellationToken);
+        var updatedPinRows = verification == PasswordVerificationResult.SuccessRehashNeeded
+            ? await successfulPinUpdate.ExecuteUpdateAsync(setters => setters
+                .SetProperty(item => item.PinHash, hasher.HashPassword(pinRecord, request.Pin))
+                .SetProperty(item => item.FailedAttempts, 0)
+                .SetProperty(item => item.LockedUntilUtc, (DateTimeOffset?)null)
+                .SetProperty(item => item.UpdatedAtUtc, now), cancellationToken)
+            : await successfulPinUpdate.ExecuteUpdateAsync(setters => setters
+                .SetProperty(item => item.FailedAttempts, 0)
+                .SetProperty(item => item.LockedUntilUtc, (DateTimeOffset?)null)
+                .SetProperty(item => item.UpdatedAtUtc, now), cancellationToken);
+
+        if (updatedPinRows == 0)
+            return Results.Problem(
+                title: "PIN temporarily locked",
+                detail: "تم إيقاف استخدام الرقم السري مؤقتًا بعد محاولات غير صحيحة أو تغييره أثناء التحقق.",
+                statusCode: StatusCodes.Status429TooManyRequests);
 
         return isCheckIn
             ? await CheckInAsync(employee.Id, companyId, actorId, AttendanceSource.SharedDevicePin, db, cancellationToken)
