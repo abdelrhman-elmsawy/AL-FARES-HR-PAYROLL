@@ -299,6 +299,7 @@ public sealed class EmployeePayment
     public DateTimeOffset PaidAtUtc { get; set; }
     public string PaymentMethod { get; set; } = "Cash";
     public string? ReferenceNumber { get; set; }
+    public string? IdempotencyKey { get; set; }
     public ICollection<PaymentAllocation> Allocations { get; set; } = new List<PaymentAllocation>();
 }
 
