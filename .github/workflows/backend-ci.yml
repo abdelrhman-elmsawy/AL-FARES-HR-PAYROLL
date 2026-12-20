@@ -336,6 +336,13 @@ jobs:
             exit 1
           fi
           shift_id="$(jq -r '.id' /tmp/al-fares-shift-created.json)"
+          shift_update_status="$(curl --silent --output /tmp/al-fares-shift-updated.json --write-out '%{http_code}' -X PUT \
+            -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
+            -d '{"code":"CI-DAY","name":"وردية اختبار محدثة","startTime":"00:00:00","endTime":"23:59:00","expectedPaidHours":8,"isOvernight":false}' \
+            "http://127.0.0.1:5087/api/settings/shifts/$shift_id")"
+          test "$shift_update_status" = "200"
+          jq -e '.id == $shiftId and .name == "وردية اختبار محدثة" and .expectedPaidHours == 8' \
+            --arg shiftId "$shift_id" /tmp/al-fares-shift-updated.json
 
           jq -n --arg date "$CAIRO_TODAY" --arg shift "$shift_id" --argjson current "$CAIRO_DOW" \
             '{effectiveFrom:$date,days:[range(0;7) as $day | {dayOfWeek:$day,isWorkDay:($day==$current),workShiftId:(if $day==$current then $shift else null end)}]}' \

@@ -98,6 +98,68 @@ public static class WorkScheduleEndpoints
         .RequireAuthorization(policy => policy.RequireRole(AppRoles.Manager))
         .WithName("CreateWorkShift");
 
+        settings.MapPut("/shifts/{shiftId:guid}", async (
+            Guid shiftId,
+            UpdateWorkShiftRequest request,
+            ClaimsPrincipal principal,
+            AlFaresDbContext db,
+            CancellationToken cancellationToken) =>
+        {
+            if (!TryGetCompanyId(principal, out var companyId)
+                || !TryGetActorId(principal, out var actorId))
+                return Results.Unauthorized();
+
+            var code = request.Code?.Trim().ToUpperInvariant();
+            var name = request.Name?.Trim();
+            if (string.IsNullOrWhiteSpace(code) || code.Length > 40)
+                return Validation("code", "كود الوردية مطلوب ولا يزيد عن 40 حرفًا.");
+            if (string.IsNullOrWhiteSpace(name) || name.Length > 120)
+                return Validation("name", "اسم الوردية مطلوب ولا يزيد عن 120 حرفًا.");
+            if (request.ExpectedPaidHours is <= 0 or > 24)
+                return Validation("expectedPaidHours", "ساعات العمل المدفوعة يجب أن تكون أكبر من صفر ولا تزيد عن 24.");
+            if (!request.IsOvernight && request.EndTime <= request.StartTime)
+                return Validation("endTime", "وقت نهاية الوردية يجب أن يكون بعد وقت البداية، أو فعّل الوردية الليلية.");
+
+            var shift = await db.WorkShifts.FirstOrDefaultAsync(
+                item => item.Id == shiftId && item.CompanyId == companyId,
+                cancellationToken);
+            if (shift is null)
+                return Results.NotFound();
+
+            var duplicateCode = await db.WorkShifts.AnyAsync(
+                item => item.CompanyId == companyId && item.Id != shiftId && item.Code == code,
+                cancellationToken);
+            if (duplicateCode)
+                return Results.Conflict(new { message = "كود الوردية مستخدم بالفعل." });
+
+            var before = new
+            {
+                shift.Code, shift.Name, shift.StartTime, shift.EndTime,
+                shift.ExpectedPaidHours, shift.IsOvernight
+            };
+            shift.Code = code;
+            shift.Name = name;
+            shift.StartTime = request.StartTime;
+            shift.EndTime = request.EndTime;
+            shift.ExpectedPaidHours = request.ExpectedPaidHours;
+            shift.IsOvernight = request.IsOvernight;
+
+            db.AuditLogs.Add(new AuditLog
+            {
+                Id = Guid.NewGuid(),
+                ActorUserId = actorId,
+                EntityName = "WorkShift",
+                EntityId = shift.Id.ToString(),
+                Action = "Updated",
+                BeforeJson = System.Text.Json.JsonSerializer.Serialize(before),
+                AfterJson = System.Text.Json.JsonSerializer.Serialize(ToShiftResponse(shift))
+            });
+            await db.SaveChangesAsync(cancellationToken);
+            return Results.Ok(ToShiftResponse(shift));
+        })
+        .RequireAuthorization(policy => policy.RequireRole(AppRoles.Manager))
+        .WithName("UpdateWorkShift");
+
         settings.MapPut("/shifts/{shiftId:guid}/status", async (
             Guid shiftId,
             SetWorkShiftStatusRequest request,
@@ -529,6 +591,9 @@ public static class WorkScheduleEndpoints
         string? Code, string? Name, TimeOnly StartTime, TimeOnly EndTime,
         decimal ExpectedPaidHours, bool IsOvernight, DateOnly EffectiveFrom, DateOnly? EffectiveTo);
     public sealed record SetWorkShiftStatusRequest(bool IsActive);
+    public sealed record UpdateWorkShiftRequest(
+        string? Code, string? Name, TimeOnly StartTime, TimeOnly EndTime,
+        decimal ExpectedPaidHours, bool IsOvernight);
     public sealed record ScheduleDayRequest(
         int DayOfWeek, bool IsWorkDay, Guid? WorkShiftId,
         TimeOnly? StartTime = null, TimeOnly? EndTime = null,

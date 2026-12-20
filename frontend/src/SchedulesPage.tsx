@@ -70,6 +70,7 @@ export default function SchedulesPage({ token, canManage }: { token: string; can
   const [saving, setSaving] = useState(false);
   const [creatingShift, setCreatingShift] = useState(false);
   const [updatingShiftId, setUpdatingShiftId] = useState("");
+  const [editingShiftId, setEditingShiftId] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
@@ -136,28 +137,48 @@ export default function SchedulesPage({ token, canManage }: { token: string; can
     setError("");
     setNotice("");
     try {
-      await apiRequest("/api/settings/shifts", token, {
-        method: "POST",
-        body: JSON.stringify({
-          code: shiftForm.code.trim(),
-          name: shiftForm.name.trim(),
-          startTime: `${shiftForm.startTime}:00`,
-          endTime: `${shiftForm.endTime}:00`,
-          expectedPaidHours: Number(shiftForm.expectedPaidHours),
-          isOvernight: shiftForm.isOvernight,
-          effectiveFrom,
-          effectiveTo: null
-        })
-      });
+      const isEditing = editingShiftId !== null;
+      const payload = {
+        code: shiftForm.code.trim(),
+        name: shiftForm.name.trim(),
+        startTime: `${shiftForm.startTime}:00`,
+        endTime: `${shiftForm.endTime}:00`,
+        expectedPaidHours: Number(shiftForm.expectedPaidHours),
+        isOvernight: shiftForm.isOvernight
+      };
+      await apiRequest(
+        isEditing ? "/api/settings/shifts/" + editingShiftId : "/api/settings/shifts",
+        token,
+        {
+          method: isEditing ? "PUT" : "POST",
+          body: JSON.stringify(isEditing ? payload : { ...payload, effectiveFrom, effectiveTo: null })
+        }
+      );
       setShiftForm(blankShift);
+      setEditingShiftId(null);
       setShowShiftForm(false);
-      setNotice("تمت إضافة الوردية.");
+      setNotice(isEditing ? "تم تحديث بيانات الوردية." : "تمت إضافة الوردية.");
       await load();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "تعذر إنشاء الوردية.");
     } finally {
       setCreatingShift(false);
     }
+  }
+
+  function editShift(shift: WorkShift) {
+    setEditingShiftId(shift.id);
+    setShiftForm({
+      code: shift.code,
+      name: shift.name,
+      startTime: shift.startTime.slice(0, 5),
+      endTime: shift.endTime.slice(0, 5),
+      expectedPaidHours: String(shift.expectedPaidHours),
+      isOvernight: shift.isOvernight
+    });
+    setShowShiftForm(true);
+    setError("");
+    setNotice("");
   }
 
   async function setShiftActive(shift: WorkShift, isActive: boolean) {
@@ -204,13 +225,18 @@ export default function SchedulesPage({ token, canManage }: { token: string; can
       <section className="panel schedule-panel">
         <div className="schedule-panel-heading">
           <div><h3>الورديات المتاحة</h3><p>كل وردية لها وقت بداية ونهاية وعدد ساعات مدفوعة.</p></div>
-          {canManage && <button type="button" className="primary-button" onClick={() => setShowShiftForm(value => !value)}>
+          {canManage && <button type="button" className="primary-button" onClick={() => {
+            setEditingShiftId(null);
+            setShiftForm(blankShift);
+            setShowShiftForm(value => !value);
+          }}>
             <Plus size={16} /> إضافة وردية
           </button>}
         </div>
 
         {showShiftForm && canManage && (
           <form className="shift-create-form" onSubmit={createShift}>
+            <div className="schedule-form-title">{editingShiftId ? "تعديل بيانات الوردية" : "إضافة وردية جديدة"}</div>
             <div className="form-field"><label>كود الوردية *</label><input value={shiftForm.code} onChange={e => setShiftForm({ ...shiftForm, code: e.target.value })} maxLength={40} required placeholder="مثال: MORNING" /></div>
             <div className="form-field"><label>اسم الوردية *</label><input value={shiftForm.name} onChange={e => setShiftForm({ ...shiftForm, name: e.target.value })} maxLength={120} required placeholder="الوردية الصباحية" /></div>
             <div className="form-field"><label>بداية الوردية *</label><input type="time" value={shiftForm.startTime} onChange={e => setShiftForm({ ...shiftForm, startTime: e.target.value })} required /></div>
@@ -218,8 +244,12 @@ export default function SchedulesPage({ token, canManage }: { token: string; can
             <div className="form-field"><label>ساعات العمل المدفوعة *</label><input type="number" min="0.25" max="24" step="0.25" value={shiftForm.expectedPaidHours} onChange={e => setShiftForm({ ...shiftForm, expectedPaidHours: e.target.value })} required /></div>
             <label className="shift-checkbox"><input type="checkbox" checked={shiftForm.isOvernight} onChange={e => setShiftForm({ ...shiftForm, isOvernight: e.target.checked })} /> وردية ليلية تعبر منتصف الليل</label>
             <div className="shift-form-actions">
-              <button type="button" className="secondary-button" onClick={() => setShowShiftForm(false)} disabled={creatingShift}>إلغاء</button>
-              <button type="submit" className="primary-button" disabled={creatingShift}>{creatingShift ? "جارٍ الحفظ..." : "حفظ الوردية"}</button>
+              <button type="button" className="secondary-button" onClick={() => {
+                setShowShiftForm(false);
+                setEditingShiftId(null);
+                setShiftForm(blankShift);
+              }} disabled={creatingShift}>إلغاء</button>
+              <button type="submit" className="primary-button" disabled={creatingShift}>{creatingShift ? "جارٍ الحفظ..." : editingShiftId ? "حفظ التعديلات" : "حفظ الوردية"}</button>
             </div>
           </form>
         )}
@@ -234,6 +264,12 @@ export default function SchedulesPage({ token, canManage }: { token: string; can
                 <div className="shift-time">{shift.startTime.slice(0, 5)} — {shift.endTime.slice(0, 5)}</div>
                 <small>{shift.expectedPaidHours} ساعات مدفوعة {shift.isOvernight ? "• ليلية" : ""}</small>
                 {!shift.isActive && <span className="shift-inactive-label">غير مفعّلة</span>}
+                {canManage && <button
+                  type="button"
+                  className="secondary-button"
+                  disabled={updatingShiftId === shift.id}
+                  onClick={() => editShift(shift)}
+                >تعديل الوردية</button>}
                 {canManage && <button
                   type="button"
                   className="secondary-button"
