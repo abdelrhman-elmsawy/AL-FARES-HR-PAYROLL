@@ -63,9 +63,32 @@ The baseline initializer does **not** apply later migrations. For an existing da
 2. `backend/database/003_attendance_overtime_active_uniqueness.sql` — adds guards for one open break and one pending/approved overtime request per attendance session. It stops if legacy duplicates already exist.
 3. `backend/database/004_payroll_payment_idempotency.sql` — adds the nullable payment retry key and its unique partial index; existing payment rows are preserved.
 
-Run each script separately in pgAdmin/psql after taking a database backup and confirming you are connected to the intended database. These scripts do not delete or rewrite employee, attendance, finance, or payroll records. **Do not run `001_initial_schema.sql` over an existing database.** Deploy the matching application commit only after all three scripts complete successfully.
+These scripts do not delete or rewrite employee, attendance, finance, or payroll records. **Do not run `001_initial_schema.sql` over an existing database.**
 
-Never put secrets in `.env.example`, GitHub variables, source code, or commits. Enter them only in the MonsterASP control panel.
+#### Automated migration workflow
+
+The repository now includes **Actions → Production PostgreSQL Migrations**, a manual-only workflow on `main`. It has two modes:
+
+- `preflight`: connects to the selected database, checks the exact database name, required tables/columns, and duplicate groups. It is read-only.
+- `apply`: repeats the preflight, then runs migrations 002, 003, and 004 in order and verifies the expected indexes and `employee_payments.IdempotencyKey`. It requires an explicit backup confirmation.
+
+To configure it:
+
+1. In MonsterASP, enable PostgreSQL remote access and use the external database host/port for the GitHub runner. Do not use the internal website-to-database hostname here.
+2. In GitHub, open **Settings → Secrets and variables → Actions → New repository secret** and add these five secrets from the MonsterASP database connection details:
+   - `PRODUCTION_PGHOST` — external PostgreSQL host
+   - `PRODUCTION_PGPORT` — external PostgreSQL port
+   - `PRODUCTION_PGDATABASE` — exact database name
+   - `PRODUCTION_PGUSER` — database username
+   - `PRODUCTION_PGPASSWORD` — database password
+3. Open **Actions → Production PostgreSQL Migrations → Run workflow**, select branch `main`, choose `preflight`, and enter the exact database name. Do not choose `apply` until the read-only preflight succeeds.
+4. Export a fresh database backup and verify it can be restored. Then run the workflow again with `apply`, confirm the backup, and confirm that this Free-plan database contains synthetic demo data only.
+5. After the migration workflow succeeds, open MonsterASP **Git Deploy**, click **Pull latest**, then **Build & Publish** to publish the matching backend code.
+6. After publishing, run **Actions → MonsterASP Playwright Smoke Test** manually. It checks the live frontend, API health, and PostgreSQL connectivity. It uses mocked UI authentication and does not perform CRUD against production data or independently attest the deployed commit SHA.
+
+If MonsterASP does not permit a secure remote connection from GitHub-hosted runners, use pgAdmin/psql from an authorized environment instead; do not expose database credentials in chat, repository files, or logs.
+
+Never put secrets in `.env.example`, GitHub variables, source code, or commits. Keep the application's runtime connection string and JWT secret in MonsterASP Environment Variables, and keep the migration workflow's database credentials only in GitHub Actions Secrets.
 
 ## 4. Enable HTTPS for the API
 
