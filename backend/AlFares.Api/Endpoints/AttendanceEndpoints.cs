@@ -501,23 +501,19 @@ public static class AttendanceEndpoints
                 await db.SaveChangesAsync(cancellationToken);
                 await transaction.CommitAsync(cancellationToken);
             }
-            catch (DbUpdateException exception) when (
-                exception.InnerException is PostgresException
-                {
-                    SqlState: PostgresErrorCodes.UniqueViolation,
-                    ConstraintName: "IX_break_records_OneOpenPerSession"
-                })
+            catch (Exception exception) when (
+                PostgresErrorHelper.HasError(
+                    exception, PostgresErrorCodes.UniqueViolation, "IX_break_records_OneOpenPerSession"))
             {
                 await transaction.RollbackAsync(cancellationToken);
                 return Results.Conflict(new { message = "يوجد خروج مفتوح بالفعل لهذه الجلسة؛ سجّل العودة أولاً." });
             }
-            catch (DbUpdateException exception) when (
-                exception.InnerException is PostgresException { SqlState: "40001" })
+            catch (Exception exception) when (PostgresErrorHelper.HasError(exception, "40001"))
             {
                 await transaction.RollbackAsync(cancellationToken);
                 return Results.Conflict(new { message = "تغيرت حالة جلسة الحضور بالتزامن؛ حدّث السجل وحاول مرة أخرى." });
             }
-            catch (PostgresException exception) when (exception.SqlState == "40001")
+
             {
                 await transaction.RollbackAsync(cancellationToken);
                 return Results.Conflict(new { message = "تغيرت حالة جلسة الحضور بالتزامن؛ حدّث السجل وحاول مرة أخرى." });
@@ -788,8 +784,8 @@ public static class AttendanceEndpoints
         {
             await db.SaveChangesAsync(cancellationToken);
         }
-        catch (DbUpdateException exception) when (
-            exception.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
+        catch (Exception exception) when (
+            PostgresErrorHelper.HasError(exception, PostgresErrorCodes.UniqueViolation))
         {
             return Results.Conflict(new { message = "تم تسجيل حضور مفتوح للعامل بالتزامن. حدّث السجل وحاول مرة أخرى." });
         }
