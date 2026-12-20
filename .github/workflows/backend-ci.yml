@@ -229,6 +229,14 @@ jobs:
           test -n "$employee_token" && test "$employee_token" != "null"
           jq -e '.user.roles | index("Employee") != null' /tmp/al-fares-employee-login.json
 
+          employee_security_stamp="$(docker exec "$db_container_id" psql -U alfare_app -d alfare_hr -tAc \
+            "SELECT \"SecurityStamp\" FROM \"AspNetUsers\" WHERE \"Id\" = '$employee_user_id'")"
+          forged_employee_token="$(create_test_jwt "$employee_user_id" "$employee_security_stamp" \
+            "$manager_company_id" "Employee" "00000000-0000-0000-0000-000000000099")"
+          forged_employee_claim_status="$(curl --silent --output /tmp/al-fares-forged-employee-claim.json --write-out '%{http_code}' \
+            -H "Authorization: Bearer $forged_employee_token" http://127.0.0.1:5087/api/attendance/me)"
+          test "$forged_employee_claim_status" = "401"
+
           manager_self_payslips_status="$(curl --silent --output /tmp/al-fares-manager-payslips-denied.json --write-out '%{http_code}' \
             -H "Authorization: Bearer $token" http://127.0.0.1:5087/api/payroll/me/payslips)"
           test "$manager_self_payslips_status" = "403"
