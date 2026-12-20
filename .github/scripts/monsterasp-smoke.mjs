@@ -110,7 +110,7 @@ try {
 
   console.log("Checking login form validation and password visibility");
   const usernameInput = page.getByLabel("اسم المستخدم");
-  const passwordInput = page.getByLabel("كلمة المرور");
+  const passwordInput = page.getByRole("textbox", { name: "كلمة المرور" });
   assert.equal(await usernameInput.getAttribute("autocomplete"), "username");
   assert.equal(await passwordInput.getAttribute("type"), "password");
   assert.equal(await usernameInput.evaluate((input) => input.validity.valueMissing), true);
