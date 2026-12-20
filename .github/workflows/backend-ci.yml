@@ -131,13 +131,31 @@ jobs:
           }
           JSON
 
-          create_status="$(curl --silent --output /tmp/al-fares-created.json --write-out '%{http_code}' \
-            -X POST -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
-            --data @/tmp/al-fares-create-employee.json http://127.0.0.1:5087/api/employees)"
-          if [ "$create_status" != "201" ]; then
-            cat /tmp/al-fares-created.json
+          curl --silent --output /tmp/al-fares-created-one.json --write-out '%{http_code}' -X POST \
+            -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
+            --data @/tmp/al-fares-create-employee.json http://127.0.0.1:5087/api/employees \
+            > /tmp/al-fares-create-one.status &
+          employee_create_one_pid=$!
+          curl --silent --output /tmp/al-fares-created-two.json --write-out '%{http_code}' -X POST \
+            -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
+            --data @/tmp/al-fares-create-employee.json http://127.0.0.1:5087/api/employees \
+            > /tmp/al-fares-create-two.status &
+          employee_create_two_pid=$!
+          wait "$employee_create_one_pid"
+          wait "$employee_create_two_pid"
+          employee_create_one_status="$(cat /tmp/al-fares-create-one.status)"
+          employee_create_two_status="$(cat /tmp/al-fares-create-two.status)"
+          if ! { [ "$employee_create_one_status" = "201" ] && [ "$employee_create_two_status" = "409" ]; } \
+            && ! { [ "$employee_create_one_status" = "409" ] && [ "$employee_create_two_status" = "201" ]; }; then
+            echo "Concurrent employee creates returned HTTP $employee_create_one_status and $employee_create_two_status"
+            cat /tmp/al-fares-created-one.json /tmp/al-fares-created-two.json
             cat /tmp/al-fares-api.log
             exit 1
+          fi
+          if [ "$employee_create_one_status" = "201" ]; then
+            cp /tmp/al-fares-created-one.json /tmp/al-fares-created.json
+          else
+            cp /tmp/al-fares-created-two.json /tmp/al-fares-created.json
           fi
 
           employee_id="$(jq -r '.id' /tmp/al-fares-created.json)"
