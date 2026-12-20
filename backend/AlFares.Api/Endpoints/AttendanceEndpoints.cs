@@ -599,14 +599,16 @@ public static class AttendanceEndpoints
         var verification = hasher.VerifyHashedPassword(pinRecord, pinRecord.PinHash, request.Pin);
         if (verification == PasswordVerificationResult.Failed)
         {
-            pinRecord.FailedAttempts++;
-            if (pinRecord.FailedAttempts >= 5)
-            {
-                pinRecord.FailedAttempts = 0;
-                pinRecord.LockedUntilUtc = now.AddMinutes(15);
-            }
+            await db.EmployeeAttendancePins
+                .Where(item => item.Id == pinRecord.Id && item.IsActive)
+                .ExecuteUpdateAsync(setters => setters
+                    .SetProperty(item => item.FailedAttempts,
+                        item => item.FailedAttempts >= 4 ? 0 : item.FailedAttempts + 1)
+                    .SetProperty(item => item.LockedUntilUtc,
+                        item => item.FailedAttempts >= 4 ? now.AddMinutes(15) : item.LockedUntilUtc)
+                    .SetProperty(item => item.UpdatedAtUtc, now),
+                    cancellationToken);
 
-            await db.SaveChangesAsync(cancellationToken);
             return Results.Unauthorized();
         }
 
