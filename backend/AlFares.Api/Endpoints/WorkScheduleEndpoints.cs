@@ -1,3 +1,4 @@
+using System.Data;
 using System.Security.Claims;
 using AlFares.Api.Data;
 using AlFares.Api.Domain;
@@ -302,7 +303,8 @@ public static class WorkScheduleEndpoints
             if (shifts.Count != requestedShiftIds.Length)
                 return Validation("days", "يوجد وردية غير موجودة أو غير مفعّلة أو غير سارية في تاريخ بداية الجدول.");
 
-            await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+            await using var transaction = await db.Database.BeginTransactionAsync(
+                IsolationLevel.Serializable, cancellationToken);
             foreach (var day in request.Days)
             {
                 var existing = await db.CompanyWorkSchedules
@@ -356,8 +358,19 @@ public static class WorkScheduleEndpoints
                 AfterJson = System.Text.Json.JsonSerializer.Serialize(request.Days)
             });
 
-            await db.SaveChangesAsync(cancellationToken);
-            await transaction.CommitAsync(cancellationToken);
+            try
+            {
+                await db.SaveChangesAsync(cancellationToken);
+                await transaction.CommitAsync(cancellationToken);
+            }
+            catch (Exception exception) when (
+                PostgresErrorHelper.HasError(exception, "40001")
+                || PostgresErrorHelper.HasError(exception, PostgresErrorCodes.UniqueViolation))
+            {
+                await PostgresErrorHelper.SafeRollbackAsync(transaction);
+                return Results.Conflict(new { message = "تغير جدول العمل بالتزامن؛ حدّث الجدول وحاول مرة أخرى." });
+            }
+
             return Results.NoContent();
         })
         .RequireAuthorization(policy => policy.RequireRole(AppRoles.Manager))
@@ -383,7 +396,16 @@ public static class WorkScheduleEndpoints
             if (!employeeExists)
                 return Results.NotFound();
 
-            var date = effectiveDate ?? DateOnly.FromDateTime(DateTime.UtcNow);
+            var companyTimeZoneId = await db.Companies.AsNoTracking()
+                .Where(item => item.Id == companyId)
+                .Select(item => item.TimeZoneId)
+                .FirstOrDefaultAsync(cancellationToken);
+            if (companyTimeZoneId is null)
+                return Results.Forbid();
+
+            var companyTimeZone = TimeZoneInfo.FindSystemTimeZoneById(companyTimeZoneId);
+            var date = effectiveDate ?? DateOnly.FromDateTime(
+                TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, companyTimeZone).DateTime);
             var overrides = await db.EmployeeWorkSchedules.AsNoTracking()
                 .Include(item => item.WorkShift)
                 .Where(item => item.EmployeeId == employeeId
