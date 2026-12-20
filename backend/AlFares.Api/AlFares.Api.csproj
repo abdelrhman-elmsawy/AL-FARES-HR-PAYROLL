@@ -18,8 +18,8 @@
     <PackageReference Include="Microsoft.Bcl.Cryptography" Version="11.0.1" />
   </ItemGroup>
   <ItemGroup>
-    <Content Include="..\database\001_initial_schema.sql">
-      <Link>database\001_initial_schema.sql</Link>
+    <Content Include="..\database\*.sql">
+      <Link>database\%(Filename)%(Extension)</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
     </Content>
