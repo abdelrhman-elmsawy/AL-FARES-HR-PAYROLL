@@ -3,7 +3,7 @@
 ASP.NET Core Web API targeting .NET 10 with Entity Framework Core, ASP.NET Identity, JWT authentication, and PostgreSQL.
 
 ## Implemented
-- `GET /health` and `GET /health/database`.
+- `GET /health`, `GET /health/database`, and `GET /health/schema`. The schema endpoint verifies the required versioned PostgreSQL indexes and payroll idempotency column for migrations 002–004.
 - ASP.NET Identity users and roles: Manager, Accountant, Supervisor, Employee.
 - JWT login, current-user lookup, password changes, temporary account lockout, and IP-based login rate limiting.
 - One-time bootstrap of the first manager when `Bootstrap:ManagerUsername` and `Bootstrap:ManagerPassword` are provided and no users exist.
