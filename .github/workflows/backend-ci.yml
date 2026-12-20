@@ -463,7 +463,6 @@ jobs:
           fi
 
           shift_disable_status="$(curl --silent --output /tmp/al-fares-shift-disable.json --write-out '%{http_code}' -X PUT \
-
             -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
             -d '{"isActive":false}' "http://127.0.0.1:5087/api/settings/shifts/$shift_id/status")"
           test "$shift_disable_status" = "409"
@@ -510,7 +509,6 @@ jobs:
           fi
 
           curl --silent --show-error --fail -H "Authorization: Bearer $token" \
-
             "http://127.0.0.1:5087/api/employees/$employee_id/work-schedule?effectiveDate=$CAIRO_TODAY" \
             > /tmp/al-fares-employee-schedule-result.json
           jq -e --argjson current "$CAIRO_DOW" '.overrides[] | select(.dayOfWeek == $current and .isRestDay == false and .shiftCode == "CI-DAY")' \
