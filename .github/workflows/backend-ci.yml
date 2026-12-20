@@ -43,6 +43,10 @@ jobs:
           test -n "$container_id"
           docker cp backend/database/001_initial_schema.sql "$container_id:/tmp/001_initial_schema.sql"
           docker exec "$container_id" psql -U alfare_app -d alfare_hr -v ON_ERROR_STOP=1 -f /tmp/001_initial_schema.sql
+          for migration in 002_financial_reversal_uniqueness.sql 003_attendance_overtime_active_uniqueness.sql; do
+            docker cp "backend/database/$migration" "$container_id:/tmp/$migration"
+            docker exec "$container_id" psql -U alfare_app -d alfare_hr -v ON_ERROR_STOP=1 -f "/tmp/$migration"
+          done
           table_count="$(docker exec "$container_id" psql -U alfare_app -d alfare_hr -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE'")"
           test "$table_count" -eq 27
       - name: Restore
