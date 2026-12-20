@@ -93,7 +93,15 @@ public static class WorkScheduleEndpoints
                 Action = "Created",
                 AfterJson = System.Text.Json.JsonSerializer.Serialize(ToShiftResponse(shift))
             });
-            await db.SaveChangesAsync(cancellationToken);
+            try
+            {
+                await db.SaveChangesAsync(cancellationToken);
+            }
+            catch (Exception exception) when (
+                PostgresErrorHelper.HasError(exception, PostgresErrorCodes.UniqueViolation))
+            {
+                return Results.Conflict(new { message = "كود الوردية مستخدم بالفعل." });
+            }
 
             return Results.Created($"/api/settings/shifts/{shift.Id}", ToShiftResponse(shift));
         })
@@ -156,7 +164,16 @@ public static class WorkScheduleEndpoints
                 BeforeJson = System.Text.Json.JsonSerializer.Serialize(before),
                 AfterJson = System.Text.Json.JsonSerializer.Serialize(ToShiftResponse(shift))
             });
-            await db.SaveChangesAsync(cancellationToken);
+            try
+            {
+                await db.SaveChangesAsync(cancellationToken);
+            }
+            catch (Exception exception) when (
+                PostgresErrorHelper.HasError(exception, PostgresErrorCodes.UniqueViolation))
+            {
+                return Results.Conflict(new { message = "كود الوردية مستخدم بالفعل." });
+            }
+
             return Results.Ok(ToShiftResponse(shift));
         })
         .RequireAuthorization(policy => policy.RequireRole(AppRoles.Manager))
