@@ -813,8 +813,7 @@ public static class PayrollEndpoints
                 await db.SaveChangesAsync(cancellationToken);
                 await transaction.CommitAsync(cancellationToken);
             }
-            catch (DbUpdateException exception) when (
-                exception.InnerException is PostgresException { SqlState: "40001" })
+            catch (Exception exception) when (PostgresErrorHelper.HasError(exception, "40001"))
             {
                 await transaction.RollbackAsync(cancellationToken);
                 return Results.Conflict(new { message = "تم تسجيل دفعة أخرى بالتزامن؛ حدّث الرصيد وحاول مرة أخرى." });
@@ -827,7 +826,7 @@ public static class PayrollEndpoints
                 await transaction.RollbackAsync(cancellationToken);
                 return Results.Conflict(new { message = "تم تسجيل دفعة بهذا المفتاح بالتزامن؛ أعد إرسال نفس الطلب لاسترجاع نتيجته." });
             }
-            catch (PostgresException exception) when (exception.SqlState == "40001")
+
             {
                 await transaction.RollbackAsync(cancellationToken);
                 var message = idempotencyKey is null
