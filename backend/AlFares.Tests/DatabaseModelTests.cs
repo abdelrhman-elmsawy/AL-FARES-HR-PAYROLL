@@ -64,5 +64,10 @@ public sealed class DatabaseModelTests
 
         Assert.True(idempotencyIndex.IsUnique);
         Assert.Equal("\"IdempotencyKey\" IS NOT NULL", idempotencyIndex.GetFilter());
+
+        var reversalIndex = Assert.Single(transactionEntity.GetIndexes()
+            .Where(index => index.Properties.Any(property => property.Name == nameof(FinancialTransaction.ReversesTransactionId))));
+        Assert.True(reversalIndex.IsUnique);
+        Assert.Equal("\"ReversesTransactionId\" IS NOT NULL", reversalIndex.GetFilter());
     }
 }
