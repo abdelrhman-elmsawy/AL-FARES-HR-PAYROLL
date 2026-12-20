@@ -5,6 +5,7 @@ using AlFares.Api.Domain;
 using AlFares.Api.Services;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 
 namespace AlFares.Api.Endpoints;
 
