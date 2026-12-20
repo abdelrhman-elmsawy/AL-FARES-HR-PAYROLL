@@ -514,11 +514,6 @@ public static class AttendanceEndpoints
                 return Results.Conflict(new { message = "تغيرت حالة جلسة الحضور بالتزامن؛ حدّث السجل وحاول مرة أخرى." });
             }
 
-            {
-                await transaction.RollbackAsync(cancellationToken);
-                return Results.Conflict(new { message = "تغيرت حالة جلسة الحضور بالتزامن؛ حدّث السجل وحاول مرة أخرى." });
-            }
-
             return Results.Created(
                 $"/api/attendance/{sessionId}/breaks/{breakRecord.Id}",
                 ToBreakResponse(breakRecord));
@@ -579,11 +574,6 @@ public static class AttendanceEndpoints
                 await transaction.CommitAsync(cancellationToken);
             }
             catch (Exception exception) when (PostgresErrorHelper.HasError(exception, "40001"))
-            {
-                await transaction.RollbackAsync(cancellationToken);
-                return Results.Conflict(new { message = "تم إنهاء الاستراحة بالتزامن؛ حدّث السجل قبل المتابعة." });
-            }
-
             {
                 await transaction.RollbackAsync(cancellationToken);
                 return Results.Conflict(new { message = "تم إنهاء الاستراحة بالتزامن؛ حدّث السجل قبل المتابعة." });
@@ -867,11 +857,6 @@ public static class AttendanceEndpoints
             await transaction.CommitAsync(cancellationToken);
         }
         catch (Exception exception) when (PostgresErrorHelper.HasError(exception, "40001"))
-        {
-            await transaction.RollbackAsync(cancellationToken);
-            return Results.Conflict(new { message = "تم تسجيل الانصراف بالتزامن؛ حدّث السجل قبل المتابعة." });
-        }
-
         {
             await transaction.RollbackAsync(cancellationToken);
             return Results.Conflict(new { message = "تم تسجيل الانصراف بالتزامن؛ حدّث السجل قبل المتابعة." });
