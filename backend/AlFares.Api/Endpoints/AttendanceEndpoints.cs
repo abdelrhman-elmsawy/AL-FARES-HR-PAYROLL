@@ -1,3 +1,4 @@
+using System.Data;
 using System.Security.Claims;
 using System.Text.Json;
 using AlFares.Api.Data;
@@ -422,6 +423,9 @@ public static class AttendanceEndpoints
                 || !TryGetActorId(principal, out var actorId))
                 return Results.Unauthorized();
 
+            await using var transaction = await db.Database.BeginTransactionAsync(
+                IsolationLevel.Serializable, cancellationToken);
+
             var session = await db.AttendanceSessions
                 .Include(item => item.Employee)
                 .FirstOrDefaultAsync(item =>
@@ -485,6 +489,7 @@ public static class AttendanceEndpoints
             try
             {
                 await db.SaveChangesAsync(cancellationToken);
+                await transaction.CommitAsync(cancellationToken);
             }
             catch (DbUpdateException exception) when (
                 exception.InnerException is PostgresException
@@ -493,7 +498,19 @@ public static class AttendanceEndpoints
                     ConstraintName: "IX_break_records_OneOpenPerSession"
                 })
             {
+                await transaction.RollbackAsync(cancellationToken);
                 return Results.Conflict(new { message = "يوجد خروج مفتوح بالفعل لهذه الجلسة؛ سجّل العودة أولاً." });
+            }
+            catch (DbUpdateException exception) when (
+                exception.InnerException is PostgresException { SqlState: "40001" })
+            {
+                await transaction.RollbackAsync(cancellationToken);
+                return Results.Conflict(new { message = "تغيرت حالة جلسة الحضور بالتزامن؛ حدّث السجل وحاول مرة أخرى." });
+            }
+            catch (PostgresException exception) when (exception.SqlState == "40001")
+            {
+                await transaction.RollbackAsync(cancellationToken);
+                return Results.Conflict(new { message = "تغيرت حالة جلسة الحضور بالتزامن؛ حدّث السجل وحاول مرة أخرى." });
             }
 
             return Results.Created(
@@ -512,6 +529,9 @@ public static class AttendanceEndpoints
             if (!TryGetCompanyId(principal, out var companyId)
                 || !TryGetActorId(principal, out var actorId))
                 return Results.Unauthorized();
+
+            await using var transaction = await db.Database.BeginTransactionAsync(
+                IsolationLevel.Serializable, cancellationToken);
 
             var breakRecord = await db.BreakRecords
                 .Include(item => item.AttendanceSession)
@@ -547,7 +567,23 @@ public static class AttendanceEndpoints
                 Action = "Completed"
             });
 
-            await db.SaveChangesAsync(cancellationToken);
+            try
+            {
+                await db.SaveChangesAsync(cancellationToken);
+                await transaction.CommitAsync(cancellationToken);
+            }
+            catch (DbUpdateException exception) when (
+                exception.InnerException is PostgresException { SqlState: "40001" })
+            {
+                await transaction.RollbackAsync(cancellationToken);
+                return Results.Conflict(new { message = "تم إنهاء الاستراحة بالتزامن؛ حدّث السجل قبل المتابعة." });
+            }
+            catch (PostgresException exception) when (exception.SqlState == "40001")
+            {
+                await transaction.RollbackAsync(cancellationToken);
+                return Results.Conflict(new { message = "تم إنهاء الاستراحة بالتزامن؛ حدّث السجل قبل المتابعة." });
+            }
+
             return Results.Ok(ToBreakResponse(breakRecord));
         })
         .WithName("EndAttendanceBreak");
@@ -772,6 +808,9 @@ public static class AttendanceEndpoints
         AlFaresDbContext db,
         CancellationToken cancellationToken)
     {
+        await using var transaction = await db.Database.BeginTransactionAsync(
+            IsolationLevel.Serializable, cancellationToken);
+
         var session = await db.AttendanceSessions
             .Include(item => item.Employee)
             .FirstOrDefaultAsync(item =>
@@ -817,7 +856,23 @@ public static class AttendanceEndpoints
             AfterJson = JsonSerializer.Serialize(new { employeeId, source, checkOutUtc = now })
         });
 
-        await db.SaveChangesAsync(cancellationToken);
+        try
+        {
+            await db.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+        }
+        catch (DbUpdateException exception) when (
+            exception.InnerException is PostgresException { SqlState: "40001" })
+        {
+            await transaction.RollbackAsync(cancellationToken);
+            return Results.Conflict(new { message = "تم تسجيل الانصراف بالتزامن؛ حدّث السجل قبل المتابعة." });
+        }
+        catch (PostgresException exception) when (exception.SqlState == "40001")
+        {
+            await transaction.RollbackAsync(cancellationToken);
+            return Results.Conflict(new { message = "تم تسجيل الانصراف بالتزامن؛ حدّث السجل قبل المتابعة." });
+        }
+
         return Results.Ok(new AttendanceResult(
             session.Id,
             employeeId,
