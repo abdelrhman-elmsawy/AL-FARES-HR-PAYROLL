@@ -57,6 +57,20 @@ public sealed class DatabaseModelTests
                 && index.IsUnique));
         Assert.Equal("\"CheckOutUtc\" IS NULL", openSessionIndex.GetFilter());
 
+        var breakEntity = model.FindEntityType(typeof(BreakRecord));
+        Assert.NotNull(breakEntity);
+        var openBreakIndex = Assert.Single(breakEntity!.GetIndexes()
+            .Where(index => index.Properties.Any(property => property.Name == nameof(BreakRecord.AttendanceSessionId))
+                && index.IsUnique));
+        Assert.Equal("\"Status\" = 1", openBreakIndex.GetFilter());
+
+        var overtimeEntity = model.FindEntityType(typeof(OvertimeRecord));
+        Assert.NotNull(overtimeEntity);
+        var activeOvertimeIndex = Assert.Single(overtimeEntity!.GetIndexes()
+            .Where(index => index.Properties.Any(property => property.Name == nameof(OvertimeRecord.AttendanceSessionId))
+                && index.IsUnique));
+        Assert.Equal("\"Status\" IN (1, 2)", activeOvertimeIndex.GetFilter());
+
         var transactionEntity = model.FindEntityType(typeof(FinancialTransaction));
         Assert.NotNull(transactionEntity);
         var idempotencyIndex = Assert.Single(transactionEntity!.GetIndexes()
