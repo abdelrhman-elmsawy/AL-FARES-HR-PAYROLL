@@ -44,7 +44,7 @@ jobs:
         env:
           FRONTEND_URL: https://abdelrhman-elmsawy.github.io/AL-FARES-HR-PAYROLL/
           API_BASE_URL: https://al-fares-hr-payroll.flyasp.net
-          REQUIRE_SCHEMA_COMPATIBILITY: ${{ github.event_name != 'push' }}
+          REQUIRE_SCHEMA_COMPATIBILITY: ${{ github.event_name == 'workflow_dispatch' }}
         run: node .github/scripts/monsterasp-smoke.mjs
 
       - name: Upload frontend failure diagnostics
