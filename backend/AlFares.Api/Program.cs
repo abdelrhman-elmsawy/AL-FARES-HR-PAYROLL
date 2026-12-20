@@ -325,18 +325,38 @@ static async Task ApplyBaselineSchemaAsync(IServiceProvider services, IConfigura
             FROM information_schema.tables
             WHERE table_schema = 'public' AND table_type = 'BASE TABLE';
             """;
-
         var existingTableCount = Convert.ToInt32(await tableCountCommand.ExecuteScalarAsync());
 
-        // The checked-in baseline defines 27 tables. Apply it only to a completely empty
-        // schema; refuse partial schemas so an existing database is never silently modified.
-        if (existingTableCount >= 27)
+        await using var baselineCountCommand = connection.CreateCommand();
+        baselineCountCommand.CommandText = """
+            SELECT COUNT(*)
+            FROM information_schema.tables
+            WHERE table_schema = 'public'
+              AND table_type = 'BASE TABLE'
+              AND table_name = ANY (ARRAY[
+                'companies', 'employees', 'work_shifts', 'company_work_schedules',
+                'employee_attendance_pins', 'leave_types', 'employee_salary_rules',
+                'employee_work_schedules', 'attendance_sessions', 'attendance_events',
+                'break_records', 'financial_transactions', 'payroll_periods', 'payroll_items',
+                'payroll_line_items', 'employee_payments', 'payment_allocations', 'audit_logs',
+                'AspNetRoles', 'AspNetUsers', 'AspNetRoleClaims', 'AspNetUserClaims',
+                'AspNetUserLogins', 'AspNetUserRoles', 'AspNetUserTokens',
+                'leave_requests', 'overtime_records'
+              ]);
+            """;
+        var existingBaselineTableCount = Convert.ToInt32(await baselineCountCommand.ExecuteScalarAsync());
+
+        // Skip only when every one of the 27 known baseline tables already exists.
+        // Apply the script only to an entirely empty public schema; refuse partial or unrelated
+        // schemas so an existing database is never silently modified.
+        if (existingBaselineTableCount == 27)
             return;
 
         if (existingTableCount > 0)
         {
             throw new InvalidOperationException(
-                $"The public database schema is partially initialized ({existingTableCount} tables). " +
+                $"The public database schema is not empty and the complete baseline is missing " +
+                $"({existingBaselineTableCount}/27 baseline tables found). " +
                 "Refusing to apply the baseline automatically; use a reviewed database migration.");
         }
 
