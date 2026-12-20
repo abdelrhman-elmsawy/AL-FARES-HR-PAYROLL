@@ -327,11 +327,6 @@ public static class LeaveEndpoints
                 return Results.Conflict(new { message = "تمت مراجعة طلب إجازة متزامن؛ حدّث الطلبات وحاول مرة أخرى." });
             }
 
-            {
-                await transaction.RollbackAsync(cancellationToken);
-                return Results.Conflict(new { message = "تمت مراجعة طلب إجازة متزامن؛ حدّث الطلبات وحاول مرة أخرى." });
-            }
-
             return Results.Ok(new
             {
                 leaveRequest.Id,
