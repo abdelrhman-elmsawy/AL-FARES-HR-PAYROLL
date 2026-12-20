@@ -1,3 +1,4 @@
+using System.Data;
 using System.Security.Claims;
 using System.Text.Json;
 using AlFares.Api.Data;
@@ -150,6 +151,9 @@ public static class OvertimeEndpoints
             if (decision is not ("approved" or "rejected"))
                 return Results.ValidationProblem(new Dictionary<string, string[]> { ["decision"] = ["القرار يجب أن يكون approved أو rejected."] });
 
+            await using var reviewTransaction = await db.Database.BeginTransactionAsync(
+                IsolationLevel.Serializable, cancellationToken);
+
             var record = await db.OvertimeRecords.Include(x => x.AttendanceSession)
                 .ThenInclude(x => x.Employee)
                 .FirstOrDefaultAsync(x => x.Id == recordId && x.AttendanceSession.Employee.CompanyId == companyId, cancellationToken);
@@ -186,7 +190,23 @@ public static class OvertimeEndpoints
                 AfterJson = JsonSerializer.Serialize(new { status = record.Status, record.ApprovedHours,
                     record.ApprovedAmount, record.ReviewedAtUtc })
             });
-            await db.SaveChangesAsync(cancellationToken);
+            try
+            {
+                await db.SaveChangesAsync(cancellationToken);
+                await reviewTransaction.CommitAsync(cancellationToken);
+            }
+            catch (DbUpdateException exception) when (
+                exception.InnerException is PostgresException { SqlState: "40001" })
+            {
+                await reviewTransaction.RollbackAsync(cancellationToken);
+                return Results.Conflict(new { message = "تمت مراجعة طلب الإضافي بالتزامن؛ حدّث السجل قبل المتابعة." });
+            }
+            catch (PostgresException exception) when (exception.SqlState == "40001")
+            {
+                await reviewTransaction.RollbackAsync(cancellationToken);
+                return Results.Conflict(new { message = "تمت مراجعة طلب الإضافي بالتزامن؛ حدّث السجل قبل المتابعة." });
+            }
+
             return Results.Ok(new { record.Id, status = record.Status, record.ApprovedHours, record.ApprovedAmount, record.ReviewedAtUtc });
         })
         .RequireAuthorization(policy => policy.RequireRole(AppRoles.Manager))
