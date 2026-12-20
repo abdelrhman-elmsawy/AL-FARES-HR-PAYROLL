@@ -433,6 +433,18 @@ public static class AttendanceEndpoints
                 || !TryGetActorId(principal, out var actorId))
                 return Results.Unauthorized();
 
+            if (!Enum.IsDefined(request.Type))
+                return Results.ValidationProblem(new Dictionary<string, string[]>
+                {
+                    ["type"] = ["نوع الاستراحة غير صحيح."]
+                });
+
+            if (request.Reason?.Length > 500)
+                return Results.ValidationProblem(new Dictionary<string, string[]>
+                {
+                    ["reason"] = ["سبب الاستراحة لا يزيد عن 500 حرف."]
+                });
+
             await using var transaction = await db.Database.BeginTransactionAsync(
                 IsolationLevel.Serializable, cancellationToken);
 
