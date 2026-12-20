@@ -52,6 +52,11 @@ jobs:
       SYNTHETIC_DATA_CONFIRMED: ${{ inputs.synthetic_demo_data_confirmed }}
 
     steps:
+      - name: Checkout main
+        uses: actions/checkout@v7
+        with:
+          ref: main
+
       - name: Require main branch
         shell: bash
         run: |
