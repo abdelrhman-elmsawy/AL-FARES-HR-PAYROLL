@@ -107,9 +107,9 @@ GitHub Actions يتحقق من Restore/Build/Tests، وينفذ سكربت Postg
 ## النشر المجاني للتجربة
 
 - **Frontend:** GitHub Pages على رابط المشروع `github.io`.
-- **Backend:** MonsterASP.NET Free بخدمة ASP.NET Core على .NET 10.
+- **Backend:** موقع MonsterASP المجاني الموجود بالفعل: `al-fares-hr-payroll.flyasp.net` على ASP.NET Core .NET 10.
 - **Database:** PostgreSQL 18 المجانية المرفقة بخطة MonsterASP.
 
 الخطة المجانية حاليًا تتيح موقعًا واحدًا بسعة 5GB وذاكرة 256MB وقاعدة بيانات واحدة حتى 1GB، من دون بطاقة دفع. نشر GitHub مجاني لكنه يدوي: `Pull latest` ثم `Build & Publish`. تفعيل HTTPS للنطاق المجاني يكون بطلب دعم. لا توجد نسخ احتياطية يومية تلقائية أو ضمان توافر، والخطة مخصصة للتجربة والتعلم وليست لتشغيل بيانات الموظفين أو الرواتب الحقيقية.
 
-راجع `docs/FREE-DEPLOYMENT.md` لخطوات إعداد الموقع وقاعدة البيانات وربط GitHub Pages. لا تضع بيانات حقيقية أو أسرارًا في Git.
+الموقع المجاني `al-fares-hr-payroll.flyasp.net` موجود بالفعل ومفعّل على .NET 10؛ لا تنشئ موقعًا ثانيًا. المتبقي إنشاء قاعدة PostgreSQL وربط إعدادات الموقع ثم نشر الـ API. راجع `docs/FREE-DEPLOYMENT.md`. لا تضع بيانات حقيقية أو أسرارًا في Git.
