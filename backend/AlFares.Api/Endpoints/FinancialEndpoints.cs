@@ -324,7 +324,7 @@ public static class FinancialEndpoints
             }
             catch (Exception exception) when (PostgresErrorHelper.HasError(exception, "40001"))
             {
-                await reviewTransaction.RollbackAsync(cancellationToken);
+                await PostgresErrorHelper.SafeRollbackAsync(reviewTransaction);
                 return Results.Conflict(new { message = "تمت مراجعة الحركة بالتزامن؛ حدّث السجل قبل المتابعة." });
             }
 
@@ -410,7 +410,7 @@ public static class FinancialEndpoints
                 PostgresErrorHelper.HasError(
                     exception, PostgresErrorCodes.UniqueViolation, "IX_financial_transactions_ReversesTransactionId"))
             {
-                await databaseTransaction.RollbackAsync(cancellationToken);
+                await PostgresErrorHelper.SafeRollbackAsync(databaseTransaction);
                 return Results.Conflict(new { message = "تم عكس هذه الحركة بالتزامن؛ حدّث السجل قبل المتابعة." });
             }
 
