@@ -148,6 +148,10 @@ public static class OvertimeEndpoints
             if (decision is not ("approved" or "rejected"))
                 return Results.ValidationProblem(new Dictionary<string, string[]> { ["decision"] = ["القرار يجب أن يكون approved أو rejected."] });
 
+            var notes = request.Notes?.Trim();
+            if (notes?.Length > 1000)
+                return Results.ValidationProblem(new Dictionary<string, string[]> { ["notes"] = ["ملاحظات المراجعة لا تزيد عن 1000 حرف."] });
+
             await using var reviewTransaction = await db.Database.BeginTransactionAsync(
                 IsolationLevel.Serializable, cancellationToken);
 
@@ -182,7 +186,7 @@ public static class OvertimeEndpoints
             record.ReviewedAtUtc = DateTimeOffset.UtcNow;
             db.AuditLogs.Add(new AuditLog {
                 Id = Guid.NewGuid(), ActorUserId = actorId, EntityName = "OvertimeRecord",
-                EntityId = record.Id.ToString(), Action = "Reviewed", Reason = request.Notes?.Trim(),
+                EntityId = record.Id.ToString(), Action = "Reviewed", Reason = notes,
                 BeforeJson = JsonSerializer.Serialize(new { status = previousStatus }),
                 AfterJson = JsonSerializer.Serialize(new { status = record.Status, record.ApprovedHours,
                     record.ApprovedAmount, record.ReviewedAtUtc })
