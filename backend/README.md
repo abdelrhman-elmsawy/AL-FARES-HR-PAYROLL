@@ -64,4 +64,8 @@ dotnet run --project .\AlFares.Api\AlFares.Api.csproj
 
 ## Database schema
 
-The repository currently uses `backend/database/001_initial_schema.sql` as the fresh-volume baseline for Docker Compose. The EF Core model is tested separately. A reviewed EF Core migration chain and controlled upgrade scripts for existing deployments remain to be added. Do not delete a PostgreSQL volume or apply a fresh schema over a database containing real data.
+The repository currently uses `backend/database/001_initial_schema.sql` as the fresh-database baseline. The API project copies this file into the published output under `database/001_initial_schema.sql`.
+
+For the MonsterASP first deployment, set `Database__ApplyBaselineSchema=true` in the website's environment variables. At startup, the API checks the 27 known baseline tables and applies the SQL only when the public schema is completely empty. If all 27 baseline tables already exist, it skips initialization. If any other/partial schema is present, startup fails safely rather than attempting to modify it.
+
+This is a one-time baseline initializer, not a versioned migration system. Reviewed EF Core migrations and controlled upgrade scripts for subsequent schema changes remain to be added. Do not delete a PostgreSQL database or apply a fresh schema over one containing data.
