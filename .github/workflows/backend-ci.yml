@@ -625,14 +625,31 @@ jobs:
             any(.items[0].lines[]; .type == "baseWage" and .amount > 0)' \
             /tmp/al-fares-payroll-details.json
 
-          payroll_approve_status="$(curl --silent --output /tmp/al-fares-payroll-approved.json --write-out '%{http_code}' \
-            -X POST -H "Authorization: Bearer $token" \
-            "http://127.0.0.1:5087/api/payroll/periods/$payroll_period_id/approve")"
-          if [ "$payroll_approve_status" != "200" ]; then
-            echo "Payroll approval returned HTTP $payroll_approve_status"
-            cat /tmp/al-fares-payroll-approved.json
+          curl --silent --output /tmp/al-fares-payroll-approve-one.json --write-out '%{http_code}' -X POST \
+            -H "Authorization: Bearer $token" \
+            "http://127.0.0.1:5087/api/payroll/periods/$payroll_period_id/approve" \
+            > /tmp/al-fares-payroll-approve-one.status &
+          payroll_approve_one_pid=$!
+          curl --silent --output /tmp/al-fares-payroll-approve-two.json --write-out '%{http_code}' -X POST \
+            -H "Authorization: Bearer $token" \
+            "http://127.0.0.1:5087/api/payroll/periods/$payroll_period_id/approve" \
+            > /tmp/al-fares-payroll-approve-two.status &
+          payroll_approve_two_pid=$!
+          wait "$payroll_approve_one_pid"
+          wait "$payroll_approve_two_pid"
+          payroll_approve_one_status="$(cat /tmp/al-fares-payroll-approve-one.status)"
+          payroll_approve_two_status="$(cat /tmp/al-fares-payroll-approve-two.status)"
+          if ! { [ "$payroll_approve_one_status" = "200" ] && [ "$payroll_approve_two_status" = "409" ]; } \
+            && ! { [ "$payroll_approve_one_status" = "409" ] && [ "$payroll_approve_two_status" = "200" ]; }; then
+            echo "Concurrent payroll approvals returned HTTP $payroll_approve_one_status and $payroll_approve_two_status"
+            cat /tmp/al-fares-payroll-approve-one.json /tmp/al-fares-payroll-approve-two.json
             cat /tmp/al-fares-api.log
             exit 1
+          fi
+          if [ "$payroll_approve_one_status" = "200" ]; then
+            cp /tmp/al-fares-payroll-approve-one.json /tmp/al-fares-payroll-approved.json
+          else
+            cp /tmp/al-fares-payroll-approve-two.json /tmp/al-fares-payroll-approved.json
           fi
           jq -e '.status == "approved" and .approvedAtUtc != null' /tmp/al-fares-payroll-approved.json
 
