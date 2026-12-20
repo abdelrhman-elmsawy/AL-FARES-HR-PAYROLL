@@ -85,5 +85,12 @@ public sealed class DatabaseModelTests
             .Where(index => index.Properties.Any(property => property.Name == nameof(FinancialTransaction.ReversesTransactionId))));
         Assert.True(reversalIndex.IsUnique);
         Assert.Equal("\"ReversesTransactionId\" IS NOT NULL", reversalIndex.GetFilter());
+
+        var paymentEntity = model.FindEntityType(typeof(EmployeePayment));
+        Assert.NotNull(paymentEntity);
+        var paymentIdempotencyIndex = Assert.Single(paymentEntity!.GetIndexes()
+            .Where(index => index.Properties.Any(property => property.Name == nameof(EmployeePayment.IdempotencyKey))));
+        Assert.True(paymentIdempotencyIndex.IsUnique);
+        Assert.Equal("\"IdempotencyKey\" IS NOT NULL", paymentIdempotencyIndex.GetFilter());
     }
 }
