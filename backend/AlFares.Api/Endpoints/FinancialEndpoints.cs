@@ -235,13 +235,10 @@ public static class FinancialEndpoints
             {
                 await db.SaveChangesAsync(cancellationToken);
             }
-            catch (DbUpdateException exception) when (
+            catch (Exception exception) when (
                 idempotencyKey is not null
-                && exception.InnerException is PostgresException
-                {
-                    SqlState: PostgresErrorCodes.UniqueViolation,
-                    ConstraintName: "IX_financial_transactions_IdempotencyKey"
-                })
+                && PostgresErrorHelper.HasError(
+                    exception, PostgresErrorCodes.UniqueViolation, "IX_financial_transactions_IdempotencyKey"))
             {
                 var concurrent = await db.FinancialTransactions.AsNoTracking()
                     .Where(item => item.IdempotencyKey == idempotencyKey
@@ -319,13 +316,12 @@ public static class FinancialEndpoints
                 await db.SaveChangesAsync(cancellationToken);
                 await reviewTransaction.CommitAsync(cancellationToken);
             }
-            catch (DbUpdateException exception) when (
-                exception.InnerException is PostgresException { SqlState: "40001" })
+            catch (Exception exception) when (PostgresErrorHelper.HasError(exception, "40001"))
             {
                 await reviewTransaction.RollbackAsync(cancellationToken);
                 return Results.Conflict(new { message = "تمت مراجعة الحركة بالتزامن؛ حدّث السجل قبل المتابعة." });
             }
-            catch (PostgresException exception) when (exception.SqlState == "40001")
+
             {
                 await reviewTransaction.RollbackAsync(cancellationToken);
                 return Results.Conflict(new { message = "تمت مراجعة الحركة بالتزامن؛ حدّث السجل قبل المتابعة." });
@@ -409,12 +405,9 @@ public static class FinancialEndpoints
                 await db.SaveChangesAsync(cancellationToken);
                 await databaseTransaction.CommitAsync(cancellationToken);
             }
-            catch (DbUpdateException exception) when (
-                exception.InnerException is PostgresException
-                {
-                    SqlState: PostgresErrorCodes.UniqueViolation,
-                    ConstraintName: "IX_financial_transactions_ReversesTransactionId"
-                })
+            catch (Exception exception) when (
+                PostgresErrorHelper.HasError(
+                    exception, PostgresErrorCodes.UniqueViolation, "IX_financial_transactions_ReversesTransactionId"))
             {
                 await databaseTransaction.RollbackAsync(cancellationToken);
                 return Results.Conflict(new { message = "تم عكس هذه الحركة بالتزامن؛ حدّث السجل قبل المتابعة." });
