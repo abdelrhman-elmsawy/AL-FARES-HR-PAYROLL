@@ -36,7 +36,25 @@ jobs:
         run: npm ci --no-audit --no-fund
       - name: Verify aligned React packages
         run: |
-          node -e "for (const p of ['react','react-dom','@types/react','@types/react-dom']) console.log(p, require(p + '/package.json').version)"
+          node <<'NODE'
+          const path = require("node:path");
+          const { createRequire } = require("node:module");
+          const requireFrontend = createRequire(path.resolve("frontend/package.json"));
+          const packages = ["react", "react-dom", "@types/react", "@types/react-dom"];
+          const versions = Object.fromEntries(packages.map(name => [
+            name,
+            requireFrontend(name + "/package.json").version
+          ]));
+          for (const [name, version] of Object.entries(versions)) {
+            console.log(name, version);
+          }
+          const runtimeMajors = [versions.react, versions["react-dom"]].map(v => v.split(".")[0]);
+          const typeMajors = [versions["@types/react"], versions["@types/react-dom"]].map(v => v.split(".")[0]);
+          if (runtimeMajors[0] !== runtimeMajors[1] || typeMajors[0] !== typeMajors[1] ||
+              runtimeMajors[0] !== typeMajors[0]) {
+            throw new Error("React, React DOM, and their type packages must use the same major version.");
+          }
+          NODE
       - name: Typecheck and build
         run: |
           npm run typecheck
