@@ -21,7 +21,6 @@ concurrency:
 
 jobs:
   build:
-    if: ${{ vars.VITE_API_BASE_URL != '' }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -37,7 +36,7 @@ jobs:
         run: npm run typecheck
       - name: Build frontend for GitHub Pages
         env:
-          VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL }}
+          VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL || 'https://al-fares-hr-payroll.flyasp.net' }}
         run: npm --workspace frontend run build -- --base="/${GITHUB_REPOSITORY#*/}/"
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5
@@ -47,7 +46,6 @@ jobs:
           path: frontend/dist
 
   deploy:
-    if: ${{ vars.VITE_API_BASE_URL != '' }}
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
@@ -57,11 +55,3 @@ jobs:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
-
-  configuration-required:
-    if: ${{ vars.VITE_API_BASE_URL == '' }}
-    runs-on: ubuntu-latest
-    steps:
-      - name: Explain required configuration
-        run: |
-          echo "::notice::Set repository variable VITE_API_BASE_URL to the HTTPS MonsterASP API origin, select GitHub Actions as the Pages source, then run this workflow again."
