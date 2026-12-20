@@ -84,7 +84,7 @@ To configure it:
 3. Open **Actions → Production PostgreSQL Migrations → Run workflow**, select branch `main`, choose `preflight`, and enter the exact database name. Do not choose `apply` until the read-only preflight succeeds.
 4. Export a fresh database backup and verify it can be restored. Then run the workflow again with `apply`, confirm the backup, and confirm that this Free-plan database contains synthetic demo data only.
 5. After the migration workflow succeeds, open MonsterASP **Git Deploy**, click **Pull latest**, then **Build & Publish** to publish the matching backend code.
-6. After publishing, run **Actions → MonsterASP Playwright Smoke Test** manually. It checks the live frontend, API health, and PostgreSQL connectivity. It uses mocked UI authentication and does not perform CRUD against production data or independently attest the deployed commit SHA.
+6. After publishing, run **Actions → MonsterASP Playwright Smoke Test** manually. It checks the live frontend, API health, PostgreSQL connectivity, and `/health/schema`. The schema endpoint verifies that all four required unique indexes are valid and that `employee_payments.IdempotencyKey` is `varchar(100)`. The smoke test uses mocked UI authentication and does not perform CRUD against production data or independently attest the deployed commit SHA.
 
 If MonsterASP does not permit a secure remote connection from GitHub-hosted runners, use pgAdmin/psql from an authorized environment instead; do not expose database credentials in chat, repository files, or logs.
 
