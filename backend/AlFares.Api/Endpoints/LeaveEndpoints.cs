@@ -321,13 +321,12 @@ public static class LeaveEndpoints
                 await db.SaveChangesAsync(cancellationToken);
                 await transaction.CommitAsync(cancellationToken);
             }
-            catch (DbUpdateException exception) when (
-                exception.InnerException is PostgresException { SqlState: "40001" })
+            catch (Exception exception) when (PostgresErrorHelper.HasError(exception, "40001"))
             {
                 await transaction.RollbackAsync(cancellationToken);
                 return Results.Conflict(new { message = "تمت مراجعة طلب إجازة متزامن؛ حدّث الطلبات وحاول مرة أخرى." });
             }
-            catch (PostgresException exception) when (exception.SqlState == "40001")
+
             {
                 await transaction.RollbackAsync(cancellationToken);
                 return Results.Conflict(new { message = "تمت مراجعة طلب إجازة متزامن؛ حدّث الطلبات وحاول مرة أخرى." });
