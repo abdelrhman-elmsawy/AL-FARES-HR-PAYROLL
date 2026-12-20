@@ -241,7 +241,7 @@ public static class LeaveEndpoints
             }
             catch (Exception exception) when (PostgresErrorHelper.HasError(exception, "40001"))
             {
-                await createTransaction.RollbackAsync(cancellationToken);
+                await PostgresErrorHelper.SafeRollbackAsync(createTransaction);
                 return Results.Conflict(new { message = "يوجد طلب إجازة متداخل تم تسجيله بالتزامن؛ حدّث الطلبات وحاول مرة أخرى." });
             }
 
@@ -336,7 +336,7 @@ public static class LeaveEndpoints
             }
             catch (Exception exception) when (PostgresErrorHelper.HasError(exception, "40001"))
             {
-                await transaction.RollbackAsync(cancellationToken);
+                await PostgresErrorHelper.SafeRollbackAsync(transaction);
                 return Results.Conflict(new { message = "تمت مراجعة طلب إجازة متزامن؛ حدّث الطلبات وحاول مرة أخرى." });
             }
 
