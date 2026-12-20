@@ -14,6 +14,11 @@ using Microsoft.IdentityModel.Tokens;
 
 var builder = WebApplication.CreateBuilder(args);
 
+// Render injects PORT at runtime; preserve the local ASPNETCORE_HTTP_PORTS setting otherwise.
+var platformPort = Environment.GetEnvironmentVariable("PORT");
+if (int.TryParse(platformPort, out var parsedPort) && parsedPort is > 0 and <= 65535)
+    builder.WebHost.UseUrls($"http://0.0.0.0:{parsedPort}");
+
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddProblemDetails();
 builder.Services.ConfigureHttpJsonOptions(options =>
