@@ -64,4 +64,4 @@ jobs:
     steps:
       - name: Explain required configuration
         run: |
-          echo "::notice::Set repository variable VITE_API_BASE_URL to the HTTPS Render API origin, select GitHub Actions as the Pages source, then run this workflow again."
+          echo "::notice::Set repository variable VITE_API_BASE_URL to the HTTPS MonsterASP API origin, select GitHub Actions as the Pages source, then run this workflow again."
