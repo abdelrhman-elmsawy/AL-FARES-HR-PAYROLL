@@ -1,0 +1,43 @@
+name: MonsterASP Playwright Smoke Test
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "30 4 * * *"
+  push:
+    branches: [main]
+    paths:
+      - ".github/scripts/monsterasp-smoke.mjs"
+      - ".github/workflows/monsterasp-playwright.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: monsterasp-playwright-smoke
+  cancel-in-progress: true
+
+jobs:
+  production-smoke:
+    name: Check live frontend, API, and PostgreSQL health
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install Playwright
+        run: |
+          npm install --no-save --no-package-lock playwright
+          npx playwright install --with-deps chromium
+
+      - name: Run production smoke checks
+        env:
+          FRONTEND_URL: https://abdelrhman-elmsawy.github.io/AL-FARES-HR-PAYROLL/
+          API_BASE_URL: https://al-fares-hr-payroll.flyasp.net
+        run: node .github/scripts/monsterasp-smoke.mjs
