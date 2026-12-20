@@ -8,29 +8,11 @@ using AlFares.Api.Data;
 using AlFares.Api.Domain;
 using AlFares.Api.Endpoints;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
-using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 
 var builder = WebApplication.CreateBuilder(args);
-
-// Render injects PORT at runtime; preserve the local ASPNETCORE_HTTP_PORTS setting otherwise.
-var platformPort = Environment.GetEnvironmentVariable("PORT");
-if (int.TryParse(platformPort, out var parsedPort) && parsedPort is > 0 and <= 65535)
-    builder.WebHost.UseUrls($"http://0.0.0.0:{parsedPort}");
-
-var useForwardedHeaders = builder.Configuration.GetValue<bool>("ForwardedHeaders:Enabled");
-if (useForwardedHeaders)
-{
-    builder.Services.Configure<ForwardedHeadersOptions>(options =>
-    {
-        options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
-        // Render terminates TLS at its edge proxy; only enable this setting on the hosted service.
-        options.KnownNetworks.Clear();
-        options.KnownProxies.Clear();
-    });
-}
 
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddProblemDetails();
@@ -151,8 +133,6 @@ builder.Services.AddRateLimiter(options =>
 var app = builder.Build();
 
 app.UseExceptionHandler();
-if (useForwardedHeaders)
-    app.UseForwardedHeaders();
 app.UseHttpsRedirection();
 app.UseCors("Frontend");
 app.UseRateLimiter();
