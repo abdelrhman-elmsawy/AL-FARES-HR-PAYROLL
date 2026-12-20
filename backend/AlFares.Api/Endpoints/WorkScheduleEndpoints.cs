@@ -3,6 +3,7 @@ using System.Security.Claims;
 using AlFares.Api.Data;
 using AlFares.Api.Domain;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 
 namespace AlFares.Api.Endpoints;
 
