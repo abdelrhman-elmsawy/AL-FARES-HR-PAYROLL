@@ -139,7 +139,17 @@ try {
   }
 
   const apiBaseForHealth = apiBase;
-  for (const endpoint of ["/health", "/health/database", "/health/schema"]) {
+  const requireSchemaCompatibility =
+    process.env.REQUIRE_SCHEMA_COMPATIBILITY === "true";
+  const healthEndpoints = requireSchemaCompatibility
+    ? ["/health", "/health/database", "/health/schema"]
+    : ["/health", "/health/database"];
+
+  if (!requireSchemaCompatibility) {
+    console.log("Skipping /health/schema on automatic push runs; use manual post-deployment verification to require schema compatibility.");
+  }
+
+  for (const endpoint of healthEndpoints) {
     const url = `${apiBaseForHealth}${endpoint}`;
     console.log(`Checking API: ${url}`);
 
