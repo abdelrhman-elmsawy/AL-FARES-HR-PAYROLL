@@ -578,13 +578,12 @@ public static class AttendanceEndpoints
                 await db.SaveChangesAsync(cancellationToken);
                 await transaction.CommitAsync(cancellationToken);
             }
-            catch (DbUpdateException exception) when (
-                exception.InnerException is PostgresException { SqlState: "40001" })
+            catch (Exception exception) when (PostgresErrorHelper.HasError(exception, "40001"))
             {
                 await transaction.RollbackAsync(cancellationToken);
                 return Results.Conflict(new { message = "تم إنهاء الاستراحة بالتزامن؛ حدّث السجل قبل المتابعة." });
             }
-            catch (PostgresException exception) when (exception.SqlState == "40001")
+
             {
                 await transaction.RollbackAsync(cancellationToken);
                 return Results.Conflict(new { message = "تم إنهاء الاستراحة بالتزامن؛ حدّث السجل قبل المتابعة." });
