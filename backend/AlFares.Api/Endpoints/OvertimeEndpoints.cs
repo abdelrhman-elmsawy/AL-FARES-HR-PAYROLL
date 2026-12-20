@@ -125,12 +125,9 @@ public static class OvertimeEndpoints
             {
                 await db.SaveChangesAsync(cancellationToken);
             }
-            catch (DbUpdateException exception) when (
-                exception.InnerException is PostgresException
-                {
-                    SqlState: PostgresErrorCodes.UniqueViolation,
-                    ConstraintName: "IX_overtime_records_OneActivePerSession"
-                })
+            catch (Exception exception) when (
+                PostgresErrorHelper.HasError(
+                    exception, PostgresErrorCodes.UniqueViolation, "IX_overtime_records_OneActivePerSession"))
             {
                 return Results.Conflict(new { message = "يوجد طلب إضافي معلّق أو معتمد لهذا السجل." });
             }
@@ -195,13 +192,12 @@ public static class OvertimeEndpoints
                 await db.SaveChangesAsync(cancellationToken);
                 await reviewTransaction.CommitAsync(cancellationToken);
             }
-            catch (DbUpdateException exception) when (
-                exception.InnerException is PostgresException { SqlState: "40001" })
+            catch (Exception exception) when (PostgresErrorHelper.HasError(exception, "40001"))
             {
                 await reviewTransaction.RollbackAsync(cancellationToken);
                 return Results.Conflict(new { message = "تمت مراجعة طلب الإضافي بالتزامن؛ حدّث السجل قبل المتابعة." });
             }
-            catch (PostgresException exception) when (exception.SqlState == "40001")
+
             {
                 await reviewTransaction.RollbackAsync(cancellationToken);
                 return Results.Conflict(new { message = "تمت مراجعة طلب الإضافي بالتزامن؛ حدّث السجل قبل المتابعة." });
