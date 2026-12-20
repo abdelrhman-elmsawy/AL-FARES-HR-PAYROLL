@@ -392,7 +392,28 @@ jobs:
             exit 1
           fi
 
+          wrong_pin_request='{"employeeCode":"CI-EMP-001","pin":"000000"}'
+          wrong_pin_pids=()
+          for attempt in 1 2 3 4 5 6 7 8; do
+            curl --silent --output "/tmp/al-fares-wrong-pin-$attempt.json" --write-out '%{http_code}' -X POST \
+              -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
+              -d "$wrong_pin_request" http://127.0.0.1:5087/api/attendance/shared/check-in \
+              > "/tmp/al-fares-wrong-pin-$attempt.status" &
+            wrong_pin_pids+=("$!")
+          done
+          for pid in "${wrong_pin_pids[@]}"; do wait "$pid"; done
+
           shared_request='{"employeeCode":"CI-EMP-001","pin":"741925"}'
+          locked_pin_status="$(curl --silent --output /tmp/al-fares-locked-pin.json --write-out '%{http_code}' -X POST \
+            -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
+            -d "$shared_request" http://127.0.0.1:5087/api/attendance/shared/check-in)"
+          test "$locked_pin_status" = "429"
+
+          pin_reset_status="$(curl --silent --output /tmp/al-fares-pin-reset.json --write-out '%{http_code}' \
+            -X PUT -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
+            -d '{"pin":"741925"}' "http://127.0.0.1:5087/api/employees/$employee_id/attendance-pin")"
+          test "$pin_reset_status" = "204"
+
           check_in_status="$(curl --silent --output /tmp/al-fares-check-in.json --write-out '%{http_code}' \
             -X POST -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
             -d "$shared_request" http://127.0.0.1:5087/api/attendance/shared/check-in)"
