@@ -30,7 +30,7 @@ public static class LeaveEndpoints
 
             return Results.Ok(types);
         })
-        .RequireAuthorization(policy => policy.RequireRole(AppRoles.Manager, AppRoles.Accountant, AppRoles.Supervisor))
+        .RequireAuthorization(policy => policy.RequireRole(AppRoles.Manager, AppRoles.Accountant, AppRoles.Supervisor, AppRoles.Employee))
         .WithName("ListLeaveTypes");
 
         group.MapPost("/types", async (
@@ -103,6 +103,13 @@ public static class LeaveEndpoints
             var query = db.LeaveRequests.AsNoTracking()
                 .Where(item => item.Employee.CompanyId == companyId);
 
+            if (principal.IsInRole(AppRoles.Employee))
+            {
+                if (!TryGetEmployeeId(principal, out var employeeId))
+                    return Results.Forbid();
+                query = query.Where(item => item.EmployeeId == employeeId);
+            }
+
             if (from.HasValue)
                 query = query.Where(item => item.EndsOn >= from.Value);
             if (to.HasValue)
@@ -131,7 +138,7 @@ public static class LeaveEndpoints
 
             return Results.Ok(requests);
         })
-        .RequireAuthorization(policy => policy.RequireRole(AppRoles.Manager, AppRoles.Accountant, AppRoles.Supervisor))
+        .RequireAuthorization(policy => policy.RequireRole(AppRoles.Manager, AppRoles.Accountant, AppRoles.Supervisor, AppRoles.Employee))
         .WithName("ListLeaveRequests");
 
         group.MapPost("/requests", async (
@@ -156,8 +163,13 @@ public static class LeaveEndpoints
                     ["reason"] = ["سبب الإجازة مطلوب ولا يزيد عن 1000 حرف."]
                 });
 
+            var targetEmployeeId = request.EmployeeId;
+            if (principal.IsInRole(AppRoles.Employee)
+                && !TryGetEmployeeId(principal, out targetEmployeeId))
+                return Results.Forbid();
+
             var employee = await db.Employees.FirstOrDefaultAsync(
-                item => item.Id == request.EmployeeId
+                item => item.Id == targetEmployeeId
                     && item.CompanyId == companyId
                     && item.Status == EmploymentStatus.Active,
                 cancellationToken);
@@ -222,7 +234,7 @@ public static class LeaveEndpoints
                 $"/api/leaves/requests/{leaveRequest.Id}",
                 new LeaveRequestCreated(leaveRequest.Id, leaveRequest.Status));
         })
-        .RequireAuthorization(policy => policy.RequireRole(AppRoles.Manager, AppRoles.Supervisor))
+        .RequireAuthorization(policy => policy.RequireRole(AppRoles.Manager, AppRoles.Supervisor, AppRoles.Employee))
         .WithName("CreateLeaveRequest");
 
         group.MapPost("/requests/{requestId:guid}/review", async (
@@ -319,6 +331,9 @@ public static class LeaveEndpoints
 
     private static bool TryGetActorId(ClaimsPrincipal principal, out Guid actorId) =>
         Guid.TryParse(principal.FindFirstValue("sub"), out actorId);
+
+    private static bool TryGetEmployeeId(ClaimsPrincipal principal, out Guid employeeId) =>
+        Guid.TryParse(principal.FindFirstValue("employee_id"), out employeeId);
 }
 
 public sealed record CreateLeaveTypeRequest(string? Name, bool IsPaid);

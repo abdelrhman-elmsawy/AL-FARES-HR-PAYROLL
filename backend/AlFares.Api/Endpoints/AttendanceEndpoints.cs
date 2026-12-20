@@ -173,6 +173,50 @@ public static class AttendanceEndpoints
         .RequireAuthorization(policy => policy.RequireRole(AppRoles.Manager, AppRoles.Accountant, AppRoles.Supervisor))
         .WithName("GetDailyAttendance");
 
+        attendance.MapGet("/report", async (
+            DateOnly? from,
+            DateOnly? to,
+            ClaimsPrincipal principal,
+            AlFaresDbContext db,
+            CancellationToken cancellationToken) =>
+        {
+            if (!TryGetCompanyId(principal, out var companyId))
+                return Results.Unauthorized();
+            if (from is null || to is null || from.Value > to.Value)
+                return Results.ValidationProblem(new Dictionary<string, string[]>
+                {
+                    ["dateRange"] = ["حدد تاريخ بداية ونهاية صحيحين للتقرير."]
+                });
+            if (to.Value.DayNumber - from.Value.DayNumber > 30)
+                return Results.ValidationProblem(new Dictionary<string, string[]>
+                {
+                    ["dateRange"] = ["نطاق تقرير الحضور لا يمكن أن يتجاوز 31 يومًا في المرة الواحدة."]
+                });
+
+            var rows = await db.AttendanceSessions.AsNoTracking()
+                .Where(item => item.Employee.CompanyId == companyId
+                    && item.WorkDate >= from.Value
+                    && item.WorkDate <= to.Value)
+                .OrderBy(item => item.WorkDate)
+                .ThenBy(item => item.Employee.FullName)
+                .Select(item => new AttendanceReportItem(
+                    item.Id,
+                    item.EmployeeId,
+                    item.Employee.EmployeeCode,
+                    item.Employee.FullName,
+                    item.WorkDate,
+                    item.CheckInUtc,
+                    item.CheckOutUtc,
+                    item.Status,
+                    item.ScheduledStartLocal,
+                    item.ScheduledEndLocal))
+                .ToListAsync(cancellationToken);
+
+            return Results.Ok(rows);
+        })
+        .RequireAuthorization(policy => policy.RequireRole(AppRoles.Manager, AppRoles.Accountant, AppRoles.Supervisor))
+        .WithName("GetAttendanceReport");
+
         attendance.MapGet("/me", async (
             ClaimsPrincipal principal,
             AlFaresDbContext db,
@@ -844,6 +888,17 @@ public static class AttendanceEndpoints
         int OpenBreakCount,
         int CompletedBreakCount);
     public sealed record DailyAttendanceResponse(DateOnly WorkDate, IReadOnlyList<DailyAttendanceItem> Sessions);
+    public sealed record AttendanceReportItem(
+        Guid Id,
+        Guid EmployeeId,
+        string EmployeeCode,
+        string EmployeeName,
+        DateOnly WorkDate,
+        DateTimeOffset? CheckInUtc,
+        DateTimeOffset? CheckOutUtc,
+        AttendanceStatus Status,
+        TimeOnly? ScheduledStartLocal,
+        TimeOnly? ScheduledEndLocal);
     public sealed record SetAttendancePinRequest(string? Pin);
     public sealed record SharedAttendanceRequest(string? EmployeeCode, string? Pin);
     public sealed record StartBreakRequest(BreakType Type, string? Reason);

@@ -221,7 +221,7 @@ app.MapPost("/api/auth/login", async (
         accessToken = new JwtSecurityTokenHandler().WriteToken(token),
         tokenType = "Bearer",
         expiresAtUtc = token.ValidTo,
-        user = new { id = user.Id, username = user.UserName, roles }
+        user = new { id = user.Id, username = user.UserName, companyId = user.CompanyId, employeeId = user.EmployeeId, roles }
     });
 })
 .AllowAnonymous()

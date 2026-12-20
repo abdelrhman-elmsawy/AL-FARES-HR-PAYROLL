@@ -19,6 +19,12 @@ public static class OvertimeEndpoints
             if (!TryCompany(principal, out var companyId)) return Results.Unauthorized();
             var query = db.OvertimeRecords.AsNoTracking()
                 .Where(x => x.AttendanceSession.Employee.CompanyId == companyId);
+            if (principal.IsInRole(AppRoles.Employee))
+            {
+                if (!TryEmployee(principal, out var employeeId))
+                    return Results.Forbid();
+                query = query.Where(x => x.AttendanceSession.EmployeeId == employeeId);
+            }
             if (from.HasValue) query = query.Where(x => x.AttendanceSession.WorkDate >= from.Value);
             if (to.HasValue) query = query.Where(x => x.AttendanceSession.WorkDate <= to.Value);
             if (!string.IsNullOrWhiteSpace(status))
@@ -37,7 +43,7 @@ public static class OvertimeEndpoints
                 .ToListAsync(cancellationToken);
             return Results.Ok(records);
         })
-        .RequireAuthorization(policy => policy.RequireRole(AppRoles.Manager, AppRoles.Accountant, AppRoles.Supervisor))
+        .RequireAuthorization(policy => policy.RequireRole(AppRoles.Manager, AppRoles.Accountant, AppRoles.Supervisor, AppRoles.Employee))
         .WithName("ListOvertimeRecords");
 
         group.MapPost("/sessions/{sessionId:guid}/requests", async (
@@ -52,8 +58,19 @@ public static class OvertimeEndpoints
             if (string.IsNullOrWhiteSpace(reason) || reason.Length > 1000)
                 return Results.ValidationProblem(new Dictionary<string, string[]> { ["reason"] = ["سبب العمل الإضافي مطلوب ولا يزيد عن 1000 حرف."] });
 
+            Guid? employeeOwnerId = null;
+            if (principal.IsInRole(AppRoles.Employee))
+            {
+                if (!TryEmployee(principal, out var employeeId))
+                    return Results.Forbid();
+                employeeOwnerId = employeeId;
+            }
+
             var session = await db.AttendanceSessions.Include(x => x.Employee)
-                .FirstOrDefaultAsync(x => x.Id == sessionId && x.Employee.CompanyId == companyId, cancellationToken);
+                .FirstOrDefaultAsync(x => x.Id == sessionId
+                    && x.Employee.CompanyId == companyId
+                    && (!employeeOwnerId.HasValue || x.EmployeeId == employeeOwnerId.Value),
+                    cancellationToken);
             if (session is null) return Results.NotFound();
             if (session.CheckInUtc is null || session.CheckOutUtc is null)
                 return Results.Conflict(new { message = "يجب اكتمال الحضور والانصراف أولاً." });
@@ -106,7 +123,7 @@ public static class OvertimeEndpoints
             return Results.Created($"/api/overtime/records/{record.Id}",
                 new { record.Id, status = record.Status, record.RequestedHours });
         })
-        .RequireAuthorization(policy => policy.RequireRole(AppRoles.Manager, AppRoles.Supervisor))
+        .RequireAuthorization(policy => policy.RequireRole(AppRoles.Manager, AppRoles.Supervisor, AppRoles.Employee))
         .WithName("CreateOvertimeRequest");
 
         group.MapPost("/requests/{recordId:guid}/review", async (
@@ -189,6 +206,8 @@ public static class OvertimeEndpoints
         Guid.TryParse(principal.FindFirstValue("company_id"), out id);
     private static bool TryActor(ClaimsPrincipal principal, out Guid id) =>
         Guid.TryParse(principal.FindFirstValue("sub"), out id);
+    private static bool TryEmployee(ClaimsPrincipal principal, out Guid id) =>
+        Guid.TryParse(principal.FindFirstValue("employee_id"), out id);
 }
 
 public sealed record CreateOvertimeRequest(decimal RequestedHours, string? Reason);

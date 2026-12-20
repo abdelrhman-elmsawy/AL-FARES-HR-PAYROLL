@@ -98,6 +98,79 @@ public static class WorkScheduleEndpoints
         .RequireAuthorization(policy => policy.RequireRole(AppRoles.Manager))
         .WithName("CreateWorkShift");
 
+        settings.MapPut("/shifts/{shiftId:guid}/status", async (
+            Guid shiftId,
+            SetWorkShiftStatusRequest request,
+            ClaimsPrincipal principal,
+            AlFaresDbContext db,
+            CancellationToken cancellationToken) =>
+        {
+            if (!TryGetCompanyId(principal, out var companyId)
+                || !TryGetActorId(principal, out var actorId))
+                return Results.Unauthorized();
+
+            var shift = await db.WorkShifts.FirstOrDefaultAsync(
+                item => item.Id == shiftId && item.CompanyId == companyId,
+                cancellationToken);
+            if (shift is null)
+                return Results.NotFound();
+
+            if (!request.IsActive)
+            {
+                var companyTimeZoneId = await db.Companies.AsNoTracking()
+                    .Where(item => item.Id == companyId)
+                    .Select(item => item.TimeZoneId)
+                    .FirstOrDefaultAsync(cancellationToken);
+                var today = DateOnly.FromDateTime(DateTime.UtcNow);
+                if (!string.IsNullOrWhiteSpace(companyTimeZoneId))
+                {
+                    try
+                    {
+                        var zone = TimeZoneInfo.FindSystemTimeZoneById(companyTimeZoneId);
+                        today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, zone).DateTime);
+                    }
+                    catch (TimeZoneNotFoundException) { }
+                    catch (InvalidTimeZoneException) { }
+                }
+
+                var usedByCompanySchedule = await db.CompanyWorkSchedules.AnyAsync(item =>
+                    item.CompanyId == companyId
+                    && item.WorkShiftId == shiftId
+                    && (item.EffectiveTo == null || item.EffectiveTo >= today),
+                    cancellationToken);
+                var usedByEmployeeSchedule = await db.EmployeeWorkSchedules.AnyAsync(item =>
+                    item.Employee.CompanyId == companyId
+                    && item.WorkShiftId == shiftId
+                    && (item.EffectiveTo == null || item.EffectiveTo >= today),
+                    cancellationToken);
+                if (usedByCompanySchedule || usedByEmployeeSchedule)
+                    return Results.Conflict(new
+                    {
+                        message = "لا يمكن تعطيل الوردية لأنها مستخدمة في جدول دوام سارٍ أو مستقبلي. حدّث الجداول أولًا."
+                    });
+            }
+
+            if (shift.IsActive == request.IsActive)
+                return Results.NoContent();
+
+            var previousState = shift.IsActive;
+            shift.IsActive = request.IsActive;
+            db.AuditLogs.Add(new AuditLog
+            {
+                Id = Guid.NewGuid(),
+                ActorUserId = actorId,
+                EntityName = "WorkShift",
+                EntityId = shift.Id.ToString(),
+                Action = request.IsActive ? "Activated" : "Deactivated",
+                BeforeJson = System.Text.Json.JsonSerializer.Serialize(new { isActive = previousState }),
+                AfterJson = System.Text.Json.JsonSerializer.Serialize(new { isActive = shift.IsActive })
+            });
+            await db.SaveChangesAsync(cancellationToken);
+            return Results.NoContent();
+        })
+        .RequireAuthorization(policy => policy.RequireRole(AppRoles.Manager))
+        .WithName("SetWorkShiftStatus");
+
         settings.MapGet("/company-work-schedule", async (
             DateOnly? effectiveDate,
             ClaimsPrincipal principal,
@@ -455,6 +528,7 @@ public static class WorkScheduleEndpoints
     public sealed record CreateWorkShiftRequest(
         string? Code, string? Name, TimeOnly StartTime, TimeOnly EndTime,
         decimal ExpectedPaidHours, bool IsOvernight, DateOnly EffectiveFrom, DateOnly? EffectiveTo);
+    public sealed record SetWorkShiftStatusRequest(bool IsActive);
     public sealed record ScheduleDayRequest(
         int DayOfWeek, bool IsWorkDay, Guid? WorkShiftId,
         TimeOnly? StartTime = null, TimeOnly? EndTime = null,
