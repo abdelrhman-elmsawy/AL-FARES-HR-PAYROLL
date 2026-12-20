@@ -317,7 +317,10 @@ public sealed class AlFaresDbContext(DbContextOptions<AlFaresDbContext> options)
             entity.Property(x => x.Amount).HasPrecision(12, 2);
             entity.Property(x => x.PaymentMethod).HasMaxLength(40).IsRequired();
             entity.Property(x => x.ReferenceNumber).HasMaxLength(100);
+            entity.Property(x => x.IdempotencyKey).HasMaxLength(100);
             entity.HasIndex(x => new { x.EmployeeId, x.PaidAtUtc });
+            entity.HasIndex(x => x.IdempotencyKey).IsUnique()
+                .HasFilter("\"IdempotencyKey\" IS NOT NULL");
             entity.HasOne<Employee>().WithMany().HasForeignKey(x => x.EmployeeId)
                 .OnDelete(DeleteBehavior.Restrict);
         });
