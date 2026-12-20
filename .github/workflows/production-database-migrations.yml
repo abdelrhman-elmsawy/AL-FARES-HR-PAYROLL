@@ -259,15 +259,15 @@ jobs:
             echo "- All expected indexes and the nullable idempotency column were verified."
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Install Playwright and Chromium
+      - name: Publish migration handoff instructions
         if: ${{ inputs.operation == 'apply' }}
+        shell: bash
         run: |
-          npm install --no-save --no-package-lock playwright
-          npx playwright install --with-deps chromium
-
-      - name: Verify deployed frontend, API, and PostgreSQL with Playwright
-        if: ${{ inputs.operation == 'apply' }}
-        env:
-          FRONTEND_URL: https://abdelrhman-elmsawy.github.io/AL-FARES-HR-PAYROLL/
-          API_BASE_URL: https://al-fares-hr-payroll.flyasp.net
-        run: node .github/scripts/monsterasp-smoke.mjs
+          {
+            echo "### Required deployment follow-up"
+            echo "- Database migrations completed and schema verification passed."
+            echo "- This workflow does not publish the backend to MonsterASP."
+            echo "- In MonsterASP Git Deploy, select main, click Pull latest, then Build & Publish."
+            echo "- After the backend publish completes, run the MonsterASP Playwright Smoke Test workflow manually."
+            echo "- The Playwright smoke checks the live frontend, API health, and PostgreSQL connectivity; it does not perform production CRUD or prove a commit SHA."
+          } >> "$GITHUB_STEP_SUMMARY"
