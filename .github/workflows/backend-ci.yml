@@ -466,13 +466,24 @@ jobs:
           fi
           jq -e '.status == "completed" and .endedAtUtc != null' /tmp/al-fares-break-ended.json
 
-          checkout_http="$(curl --silent --output /tmp/al-fares-check-out.json --write-out '%{http_code}' -X POST \
+          curl --silent --output /tmp/al-fares-check-out-one.json --write-out '%{http_code}' -X POST \
             -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
-            -d "$shared_request" \
-            http://127.0.0.1:5087/api/attendance/shared/check-out)"
-          if [ "$checkout_http" != "200" ]; then
-            echo "Shared checkout HTTP $checkout_http"
-            cat /tmp/al-fares-check-out.json
+            -d "$shared_request" http://127.0.0.1:5087/api/attendance/shared/check-out \
+            > /tmp/al-fares-check-out-one.status &
+          checkout_one_pid=$!
+          curl --silent --output /tmp/al-fares-check-out-two.json --write-out '%{http_code}' -X POST \
+            -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
+            -d "$shared_request" http://127.0.0.1:5087/api/attendance/shared/check-out \
+            > /tmp/al-fares-check-out-two.status &
+          checkout_two_pid=$!
+          wait "$checkout_one_pid"
+          wait "$checkout_two_pid"
+          checkout_one_status="$(cat /tmp/al-fares-check-out-one.status)"
+          checkout_two_status="$(cat /tmp/al-fares-check-out-two.status)"
+          if ! { [ "$checkout_one_status" = "200" ] && [ "$checkout_two_status" = "409" ]; } \
+            && ! { [ "$checkout_one_status" = "409" ] && [ "$checkout_two_status" = "200" ]; }; then
+            echo "Concurrent checkouts returned HTTP $checkout_one_status and $checkout_two_status"
+            cat /tmp/al-fares-check-out-one.json /tmp/al-fares-check-out-two.json
             cat /tmp/al-fares-api.log
             exit 1
           fi
