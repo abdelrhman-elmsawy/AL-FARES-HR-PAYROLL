@@ -359,6 +359,58 @@ public static class AttendanceEndpoints
         .RequireAuthorization(policy => policy.RequireRole(AppRoles.Manager, AppRoles.Supervisor))
         .WithName("SharedDeviceCheckOut");
 
+        attendance.MapGet("/breaks", async (
+            DateOnly? workDate,
+            ClaimsPrincipal principal,
+            AlFaresDbContext db,
+            CancellationToken cancellationToken) =>
+        {
+            if (!TryGetCompanyId(principal, out var companyId))
+                return Results.Unauthorized();
+
+            var isStaff = principal.IsInRole(AppRoles.Manager) || principal.IsInRole(AppRoles.Supervisor);
+            var isEmployee = principal.IsInRole(AppRoles.Employee);
+            if (!isStaff && !isEmployee)
+                return Results.Forbid();
+
+            var company = await db.Companies.AsNoTracking()
+                .FirstOrDefaultAsync(item => item.Id == companyId, cancellationToken);
+            if (company is null)
+                return Results.Forbid();
+
+            DateOnly targetDate;
+            if (workDate is { } suppliedDate)
+                targetDate = suppliedDate;
+            else
+            {
+                var timeZone = TimeZoneInfo.FindSystemTimeZoneById(company.TimeZoneId);
+                targetDate = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, timeZone).DateTime);
+            }
+
+            var query = db.BreakRecords.AsNoTracking()
+                .Where(item => item.AttendanceSession.Employee.CompanyId == companyId
+                    && item.AttendanceSession.WorkDate == targetDate);
+
+            if (isEmployee && !isStaff)
+            {
+                if (!TryGetEmployeeId(principal, out var employeeId))
+                    return Results.Forbid();
+                query = query.Where(item => item.AttendanceSession.EmployeeId == employeeId);
+            }
+
+            var rows = await query.OrderByDescending(item => item.StartedAtUtc)
+                .Select(item => new AttendanceBreakListItem(
+                    item.Id, item.AttendanceSessionId, item.AttendanceSession.EmployeeId,
+                    item.AttendanceSession.Employee.EmployeeCode, item.AttendanceSession.Employee.FullName,
+                    item.AttendanceSession.WorkDate, item.Type, item.Status, item.StartedAtUtc,
+                    item.EndedAtUtc, item.IsPaid, item.Reason))
+                .ToListAsync(cancellationToken);
+
+            return Results.Ok(rows);
+        })
+        .RequireAuthorization(policy => policy.RequireRole(AppRoles.Manager, AppRoles.Supervisor, AppRoles.Employee))
+        .WithName("ListAttendanceBreaks");
+
         attendance.MapPost("/{sessionId:guid}/breaks/start", async (
             Guid sessionId,
             StartBreakRequest request,
@@ -914,6 +966,10 @@ public static class AttendanceEndpoints
         AttendanceSource? CheckOutSource,
         TimeOnly? ScheduledStartLocal,
         TimeOnly? ScheduledEndLocal);
+    public sealed record AttendanceBreakListItem(
+        Guid Id, Guid AttendanceSessionId, Guid EmployeeId, string EmployeeCode,
+        string EmployeeName, DateOnly WorkDate, BreakType Type, BreakStatus Status,
+        DateTimeOffset StartedAtUtc, DateTimeOffset? EndedAtUtc, bool IsPaid, string? Reason);
     public sealed record BreakResponse(
         Guid Id,
         Guid AttendanceSessionId,
