@@ -48,11 +48,13 @@ function statusLabel(status: LeaveRequest["status"]) {
 export default function LeaveManagementPage({
   token,
   canCreate,
-  canReview
+  canReview,
+  ownEmployeeId
 }: {
   token: string;
   canCreate: boolean;
   canReview: boolean;
+  ownEmployeeId?: string | null;
 }) {
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [types, setTypes] = useState<LeaveType[]>([]);
@@ -76,7 +78,9 @@ export default function LeaveManagementPage({
     setError("");
     try {
       const [employeeData, typeData, requestData] = await Promise.all([
-        apiRequest<Employee[]>("/api/employees", token),
+        ownEmployeeId
+          ? Promise.resolve([] as Employee[])
+          : apiRequest<Employee[]>("/api/employees", token),
         apiRequest<LeaveType[]>("/api/leaves/types", token),
         apiRequest<LeaveRequest[]>("/api/leaves/requests", token)
       ]);
@@ -84,14 +88,14 @@ export default function LeaveManagementPage({
       setEmployees(activeEmployees);
       setTypes(typeData.filter(item => item.isActive));
       setRequests(requestData);
-      setEmployeeId(current => activeEmployees.some(item => item.id === current) ? current : (activeEmployees[0]?.id ?? ""));
+      setEmployeeId(ownEmployeeId ?? (current => activeEmployees.some(item => item.id === current) ? current : (activeEmployees[0]?.id ?? "")));
       setLeaveTypeId(current => typeData.some(item => item.id === current && item.isActive) ? current : (typeData.find(item => item.isActive)?.id ?? ""));
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "تعذر تحميل بيانات الإجازات.");
     } finally {
       setLoading(false);
     }
-  }, [token]);
+  }, [token, ownEmployeeId]);
 
   useEffect(() => { void load(); }, [load]);
 
@@ -160,7 +164,9 @@ export default function LeaveManagementPage({
         <div>
           <p className="eyebrow">الموارد البشرية</p>
           <h2>إدارة الإجازات</h2>
-          <p className="muted">تسجيل الإجازات ومراجعة الطلبات مع تمييز الإجازات المدفوعة وغير المدفوعة.</p>
+          <p className="muted">{ownEmployeeId
+            ? "قدّم طلب إجازتك وتابع حالته بعد مراجعة الإدارة."
+            : "تسجيل الإجازات ومراجعة الطلبات مع تمييز الإجازات المدفوعة وغير المدفوعة."}</p>
         </div>
         <button type="button" className="secondary-button" onClick={() => void load()} disabled={loading}>
           <RefreshCw size={15} /> تحديث البيانات
@@ -197,10 +203,10 @@ export default function LeaveManagementPage({
           )}
 
           <form className="leave-request-form" onSubmit={createRequest}>
-            <div className="form-field"><label>العامل *</label><select value={employeeId} onChange={event => setEmployeeId(event.target.value)} required disabled={employees.length === 0}>
+            {!ownEmployeeId && <div className="form-field"><label>العامل *</label><select value={employeeId} onChange={event => setEmployeeId(event.target.value)} required disabled={employees.length === 0}>
               {employees.length === 0 && <option value="">لا يوجد عامل نشط</option>}
               {employees.map(employee => <option key={employee.id} value={employee.id}>{employee.fullName} — {employee.employeeCode}</option>)}
-            </select></div>
+            </select></div>}
             <div className="form-field"><label>نوع الإجازة *</label><select value={leaveTypeId} onChange={event => setLeaveTypeId(event.target.value)} required disabled={types.length === 0}>
               {types.length === 0 && <option value="">أضف نوع إجازة أولًا</option>}
               {types.map(type => <option key={type.id} value={type.id}>{type.name} — {type.isPaid ? "مدفوعة" : "غير مدفوعة"}</option>)}

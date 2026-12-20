@@ -14,6 +14,7 @@ import OvertimePage from "./OvertimePage";
 import FinancePage from "./FinancePage";
 import PayrollPage from "./PayrollPage";
 import EmployeePayslipsPage from "./EmployeePayslipsPage";
+import ReportsPage from "./ReportsPage";
 import LoginPage from "./LoginPage";
 import { LoginResponse } from "./api";
 
@@ -161,7 +162,11 @@ export default function App() {
     if (item.id === "employees") return canViewStaffOperations;
     if (item.id === "finance") return canViewFinance;
     if (item.id === "payroll") return canViewPayroll;
-    return !["employeeSchedules", "leaves", "overtime"].includes(item.id) || canViewStaffOperations;
+    if (item.id === "reports") return canViewFinance;
+    if (item.id === "leaves" || item.id === "overtime")
+      return canViewStaffOperations || canViewMyPayslips;
+    if (item.id === "employeeSchedules") return canViewStaffOperations;
+    return true;
   });
   const current = visibleNavigation.find((item) => item.id === active) ?? navigation[0];
   const grouped = useMemo(() => {
@@ -228,8 +233,18 @@ export default function App() {
           {active === "overview" && <Dashboard />}
           {active === "employees" && <EmployeesPage token={session.accessToken} canManage={canManageEmployees} />}
           {active === "employeeSchedules" && <EmployeeSchedulesPage token={session.accessToken} canManage={canManageEmployees} />}
-          {active === "leaves" && <LeaveManagementPage token={session.accessToken} canCreate={canManageEmployees || session.user.roles.includes("Supervisor")} canReview={canManageEmployees} />}
-          {active === "overtime" && <OvertimePage token={session.accessToken} canCreate={canManageEmployees || session.user.roles.includes("Supervisor")} canReview={canManageEmployees} />}
+          {active === "leaves" && <LeaveManagementPage
+            token={session.accessToken}
+            canCreate={canManageEmployees || session.user.roles.includes("Supervisor") || session.user.roles.includes("Employee")}
+            canReview={canManageEmployees}
+            ownEmployeeId={session.user.roles.includes("Employee") ? session.user.employeeId : null}
+          />}
+          {active === "overtime" && <OvertimePage
+            token={session.accessToken}
+            canCreate={canManageEmployees || session.user.roles.includes("Supervisor") || session.user.roles.includes("Employee")}
+            canReview={canManageEmployees}
+            employeeMode={session.user.roles.includes("Employee")}
+          />}
           {active === "myPayslips" && <EmployeePayslipsPage token={session.accessToken} />}
           {active === "payroll" && <PayrollPage
             token={session.accessToken}
@@ -239,6 +254,7 @@ export default function App() {
             canRecordPayments={canViewPayroll}
           />}
           {active === "finance" && <FinancePage token={session.accessToken} canCreate={canManageEmployees || session.user.roles.includes("Accountant")} canReview={canManageEmployees} />}
+          {active === "reports" && <ReportsPage token={session.accessToken} />}
           {active === "attendance" && <AttendancePage
             token={session.accessToken}
             canRecord={session.user.roles.includes("Manager") || session.user.roles.includes("Supervisor")}
@@ -247,7 +263,7 @@ export default function App() {
             token={session.accessToken}
             canManage={session.user.roles.includes("Manager")}
           />}
-          {!["overview", "employees", "employeeSchedules", "leaves", "overtime", "payroll", "myPayslips", "finance", "attendance", "settings"].includes(active) && <SectionPlaceholder section={current.id} />}
+          {!["overview", "employees", "employeeSchedules", "leaves", "overtime", "payroll", "myPayslips", "finance", "reports", "attendance", "settings"].includes(active) && <SectionPlaceholder section={current.id} />}
           <footer className="footer"><span>© {new Date().getFullYear()} شركة الفارس</span><span>نظام إدارة العاملين والمرتبات <b>•</b> الإصدار التأسيسي</span></footer>
         </div>
       </main>

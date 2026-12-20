@@ -44,11 +44,12 @@ function money(value: number | null) {
 }
 
 export default function OvertimePage({
-  token, canCreate, canReview
+  token, canCreate, canReview, employeeMode = false
 }: {
   token: string;
   canCreate: boolean;
   canReview: boolean;
+  employeeMode?: boolean;
 }) {
   const [date, setDate] = useState(cairoDate);
   const [sessions, setSessions] = useState<DailyAttendanceItem[]>([]);
@@ -78,15 +79,18 @@ export default function OvertimePage({
     setError("");
     if (!preserveNotice) setNotice("");
     try {
-      const [attendance, overtime] = await Promise.all([
-        apiRequest<DailyAttendanceResponse>(
-          "/api/attendance/daily?workDate=" + encodeURIComponent(date), token
-        ),
+      const [attendanceSessions, overtime] = await Promise.all([
+        employeeMode
+          ? apiRequest<DailyAttendanceItem | undefined>("/api/attendance/me", token)
+              .then(session => session ? [session] : [])
+          : apiRequest<DailyAttendanceResponse>(
+              "/api/attendance/daily?workDate=" + encodeURIComponent(date), token
+            ).then(response => response.sessions),
         apiRequest<OvertimeRecord[]>(
           "/api/overtime/records?from=" + encodeURIComponent(date) + "&to=" + encodeURIComponent(date), token
         )
       ]);
-      setSessions(attendance.sessions);
+      setSessions(attendanceSessions);
       setRecords(overtime);
       setSessionId("");
     } catch (err) {
@@ -94,7 +98,7 @@ export default function OvertimePage({
     } finally {
       setLoading(false);
     }
-  }, [date, token]);
+  }, [date, token, employeeMode]);
 
   useEffect(() => { void load(); }, [load]);
 
@@ -150,10 +154,12 @@ export default function OvertimePage({
         <div>
           <p className="eyebrow">إدارة الموارد البشرية</p>
           <h2>العمل الإضافي</h2>
-          <p className="muted">طلبات الإضافي بعد اكتمال الانصراف، مع تثبيت سياسة الحساب وقت الطلب.</p>
+          <p className="muted">{employeeMode
+            ? "قدّم طلب العمل الإضافي بعد تسجيل الانصراف، وتابع قرار الإدارة."
+            : "طلبات الإضافي بعد اكتمال الانصراف، مع تثبيت سياسة الحساب وقت الطلب."}</p>
         </div>
         <div className="overtime-controls">
-          <label className="attendance-date"><Clock3 size={16} /><input type="date" value={date} onChange={event => setDate(event.target.value)} /></label>
+          <label className="attendance-date"><Clock3 size={16} /><input type="date" value={date} onChange={event => setDate(event.target.value)} disabled={employeeMode} /></label>
           <button type="button" className="secondary-button" onClick={() => void load()} disabled={loading}>
             <RefreshCw size={15} /> تحديث
           </button>
@@ -172,7 +178,7 @@ export default function OvertimePage({
       {canCreate && (
         <section className="panel overtime-create-panel">
           <div className="schedule-panel-heading">
-            <div><h3>تسجيل طلب عمل إضافي</h3><p>لا يظهر هنا إلا سجل حضور مكتمل للعامل.</p></div>
+            <div><h3>{employeeMode ? "طلب عمل إضافي جديد" : "تسجيل طلب عمل إضافي"}</h3><p>لا يظهر هنا إلا سجل حضور مكتمل للعامل.</p></div>
           </div>
           <form className="overtime-request-form" onSubmit={createRequest}>
             <div className="form-field">
@@ -196,7 +202,7 @@ export default function OvertimePage({
                 maxLength={1000} required placeholder="مثال: جرد مخزون بعد نهاية الدوام" />
             </div>
             <div className="overtime-submit-row">
-              <span>المدير وحده يعتمد الساعات ويثبت قيمة المستحق.</span>
+              <span>{employeeMode ? "سيعتمد المدير الساعات ويثبت قيمة المستحق." : "المدير وحده يعتمد الساعات ويثبت قيمة المستحق."}</span>
               <button type="submit" className="primary-button" disabled={saving || !sessionId}>
                 {saving ? "جارٍ الإرسال..." : "إرسال للمراجعة"}
               </button>
@@ -207,7 +213,7 @@ export default function OvertimePage({
       )}
 
       <section className="panel overtime-list-panel">
-        <div className="leave-list-heading"><div><h3>طلبات العمل الإضافي</h3><p>{date} · {records.length} طلب</p></div></div>
+        <div className="leave-list-heading"><div><h3>{employeeMode ? "طلباتي" : "طلبات العمل الإضافي"}</h3><p>{date} · {records.length} طلب</p></div></div>
         {loading ? <div className="table-message">جارٍ تحميل الطلبات...</div> : records.length === 0 ? (
           <div className="schedule-empty"><Clock3 size={24} /><strong>لا توجد طلبات عمل إضافي في هذا اليوم</strong>
             <p>ستظهر الطلبات هنا بعد تسجيلها.</p></div>

@@ -69,6 +69,7 @@ export default function SchedulesPage({ token, canManage }: { token: string; can
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [creatingShift, setCreatingShift] = useState(false);
+  const [updatingShiftId, setUpdatingShiftId] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
@@ -159,6 +160,24 @@ export default function SchedulesPage({ token, canManage }: { token: string; can
     }
   }
 
+  async function setShiftActive(shift: WorkShift, isActive: boolean) {
+    setUpdatingShiftId(shift.id);
+    setError("");
+    setNotice("");
+    try {
+      await apiRequest<void>("/api/settings/shifts/" + shift.id + "/status", token, {
+        method: "PUT",
+        body: JSON.stringify({ isActive })
+      });
+      setNotice(isActive ? "تم تفعيل الوردية." : "تم تعطيل الوردية.");
+      await load();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "تعذر تغيير حالة الوردية.");
+    } finally {
+      setUpdatingShiftId("");
+    }
+  }
+
   const activeShifts = shifts.filter(shift => shift.isActive);
   const activeWorkDays = days.filter(day => day.isWorkDay).length;
 
@@ -215,6 +234,14 @@ export default function SchedulesPage({ token, canManage }: { token: string; can
                 <div className="shift-time">{shift.startTime.slice(0, 5)} — {shift.endTime.slice(0, 5)}</div>
                 <small>{shift.expectedPaidHours} ساعات مدفوعة {shift.isOvernight ? "• ليلية" : ""}</small>
                 {!shift.isActive && <span className="shift-inactive-label">غير مفعّلة</span>}
+                {canManage && <button
+                  type="button"
+                  className="secondary-button"
+                  disabled={updatingShiftId === shift.id}
+                  onClick={() => void setShiftActive(shift, !shift.isActive)}
+                >
+                  {updatingShiftId === shift.id ? "جارٍ التحديث..." : shift.isActive ? "تعطيل الوردية" : "تفعيل الوردية"}
+                </button>}
               </article>
             ))}
           </div>

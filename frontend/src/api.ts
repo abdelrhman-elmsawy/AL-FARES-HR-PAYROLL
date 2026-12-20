@@ -2,7 +2,7 @@ export type LoginResponse = {
   accessToken: string;
   tokenType: "Bearer";
   expiresAtUtc: string;
-  user: { id: string; username: string; roles: string[] };
+  user: { id: string; username: string; companyId?: string; employeeId?: string | null; roles: string[] };
 };
 
 export type Employee = {
