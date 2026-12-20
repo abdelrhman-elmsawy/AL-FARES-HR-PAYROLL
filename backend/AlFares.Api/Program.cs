@@ -8,6 +8,7 @@ using AlFares.Api.Data;
 using AlFares.Api.Domain;
 using AlFares.Api.Endpoints;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
@@ -18,6 +19,18 @@ var builder = WebApplication.CreateBuilder(args);
 var platformPort = Environment.GetEnvironmentVariable("PORT");
 if (int.TryParse(platformPort, out var parsedPort) && parsedPort is > 0 and <= 65535)
     builder.WebHost.UseUrls($"http://0.0.0.0:{parsedPort}");
+
+var useForwardedHeaders = builder.Configuration.GetValue<bool>("ForwardedHeaders:Enabled");
+if (useForwardedHeaders)
+{
+    builder.Services.Configure<ForwardedHeadersOptions>(options =>
+    {
+        options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+        // Render terminates TLS at its edge proxy; only enable this setting on the hosted service.
+        options.KnownNetworks.Clear();
+        options.KnownProxies.Clear();
+    });
+}
 
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddProblemDetails();
@@ -138,6 +151,8 @@ builder.Services.AddRateLimiter(options =>
 var app = builder.Build();
 
 app.UseExceptionHandler();
+if (useForwardedHeaders)
+    app.UseForwardedHeaders();
 app.UseHttpsRedirection();
 app.UseCors("Frontend");
 app.UseRateLimiter();
@@ -299,9 +314,63 @@ app.MapFinancialEndpoints();
 app.MapPayrollEndpoints();
 
 if (databaseConfigured)
+{
+    if (builder.Configuration.GetValue<bool>("Database:ApplyBaselineSchema"))
+        await ApplyBaselineSchemaAsync(app.Services, app.Configuration);
+
     await BootstrapIdentityAsync(app.Services, app.Configuration);
+}
 
 await app.RunAsync();
+
+static async Task ApplyBaselineSchemaAsync(IServiceProvider services, IConfiguration configuration)
+{
+    var schemaPath = configuration["Database:InitialSchemaPath"];
+    if (string.IsNullOrWhiteSpace(schemaPath))
+        schemaPath = Path.Combine(AppContext.BaseDirectory, "database", "001_initial_schema.sql");
+
+    if (!File.Exists(schemaPath))
+        throw new FileNotFoundException("The baseline PostgreSQL schema file was not found.", schemaPath);
+
+    await using var scope = services.CreateAsyncScope();
+    var db = scope.ServiceProvider.GetRequiredService<AlFaresDbContext>();
+    await db.Database.OpenConnectionAsync();
+
+    try
+    {
+        var connection = db.Database.GetDbConnection();
+        await using var tableCountCommand = connection.CreateCommand();
+        tableCountCommand.CommandText = """
+            SELECT COUNT(*)
+            FROM information_schema.tables
+            WHERE table_schema = 'public' AND table_type = 'BASE TABLE';
+            """;
+
+        var existingTableCount = Convert.ToInt32(await tableCountCommand.ExecuteScalarAsync());
+
+        // The checked-in baseline defines 27 tables. Apply it only to a completely empty
+        // schema; refuse partial schemas so an existing database is never silently modified.
+        if (existingTableCount >= 27)
+            return;
+
+        if (existingTableCount > 0)
+        {
+            throw new InvalidOperationException(
+                $"The public database schema is partially initialized ({existingTableCount} tables). " +
+                "Refusing to apply the baseline automatically; use a reviewed database migration.");
+        }
+
+        var schemaSql = await File.ReadAllTextAsync(schemaPath);
+        await using var schemaCommand = connection.CreateCommand();
+        schemaCommand.CommandText = schemaSql;
+        schemaCommand.CommandTimeout = 120;
+        await schemaCommand.ExecuteNonQueryAsync();
+    }
+    finally
+    {
+        await db.Database.CloseConnectionAsync();
+    }
+}
 
 static async Task BootstrapIdentityAsync(IServiceProvider services, IConfiguration configuration)
 {
