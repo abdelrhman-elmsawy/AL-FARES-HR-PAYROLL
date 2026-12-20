@@ -9,6 +9,7 @@ on:
     paths:
       - ".github/scripts/monsterasp-smoke.mjs"
       - ".github/workflows/monsterasp-playwright.yml"
+      - "frontend/vite.config.ts"
 
 permissions:
   contents: read
