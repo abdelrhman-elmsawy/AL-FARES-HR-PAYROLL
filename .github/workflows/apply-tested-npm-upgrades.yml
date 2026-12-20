@@ -1,0 +1,45 @@
+name: Apply tested npm upgrades
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v7
+        with:
+          ref: main
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Apply tested dependency versions
+        run: |
+          node <<'NODE'
+          const fs = require("node:fs");
+          const path = "frontend/package.json";
+          const pkg = JSON.parse(fs.readFileSync(path, "utf8"));
+          pkg.dependencies["lucide-react"] = "^1.93.0";
+          pkg.devDependencies.typescript = "^7.0.2";
+          fs.writeFileSync(path, JSON.stringify(pkg, null, 2) + "\n");
+          NODE
+      - name: Generate lockfile
+        run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+      - name: Verify clean install
+        run: npm ci --no-audit --no-fund
+      - name: Typecheck and build
+        run: |
+          npm run typecheck
+          npm run build
+      - name: Commit tested package manifest and lockfile to main
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add frontend/package.json package-lock.json
+          git commit -m "chore(deps): update TypeScript and Lucide React"
+          git push origin HEAD:main
