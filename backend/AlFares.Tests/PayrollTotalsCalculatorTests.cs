@@ -47,4 +47,36 @@ public sealed class PayrollTotalsCalculatorTests
 
         Assert.Equal(10.13m, result.NetPayable);
     }
+
+    [Fact]
+    public void Calculate_EmptyLines_ReturnsZeros()
+    {
+        var result = PayrollTotalsCalculator.Calculate([]);
+
+        Assert.Equal(0m, result.GrossEarnings);
+        Assert.Equal(0m, result.TotalDeductions);
+        Assert.Equal(0m, result.NetPayable);
+    }
+
+    [Fact]
+    public void Calculate_NullLines_ThrowsArgumentNullException()
+    {
+        Assert.Throws<ArgumentNullException>(() => PayrollTotalsCalculator.Calculate(null!));
+    }
+
+    [Fact]
+    public void Calculate_DeductionsExceedingEarnings_ReturnsNegativeNetPayable()
+    {
+        var lines = new[]
+        {
+            new PayrollLineDraft(PayrollLineType.BaseWage, TransactionDirection.AddsToEmployeeBalance, 500m),
+            new PayrollLineDraft(PayrollLineType.Withdrawal, TransactionDirection.ReducesEmployeeBalance, 750m)
+        };
+
+        var result = PayrollTotalsCalculator.Calculate(lines);
+
+        Assert.Equal(500m, result.GrossEarnings);
+        Assert.Equal(750m, result.TotalDeductions);
+        Assert.Equal(-250m, result.NetPayable);
+    }
 }

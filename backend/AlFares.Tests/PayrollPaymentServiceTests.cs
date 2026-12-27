@@ -90,6 +90,24 @@ public sealed class PayrollPaymentServiceTests
         Assert.Equal(89.87m, item.BalanceDue);
     }
 
+    [Fact]
+    public void Apply_NullItem_ThrowsArgumentNullException()
+    {
+        Assert.Throws<ArgumentNullException>(() => PayrollPaymentService.Apply(null!, 10m));
+    }
+
+    [Fact]
+    public void Apply_RoundedAmountExceedingOutstandingBalance_IsRejected()
+    {
+        var item = CreateItem(netPayable: 100m);
+
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            PayrollPaymentService.Apply(item, 100.005m));
+
+        Assert.Equal(0m, item.PaidAmount);
+        Assert.Equal(100m, item.BalanceDue);
+    }
+
     private static PayrollItem CreateItem(decimal netPayable, decimal paidAmount = 0m)
     {
         var company = new Company
