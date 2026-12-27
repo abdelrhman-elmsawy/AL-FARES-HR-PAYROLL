@@ -52,44 +52,50 @@ public sealed class DatabaseModelTests
 
         var attendanceEntity = model.FindEntityType(typeof(AttendanceSession));
         Assert.NotNull(attendanceEntity);
-        var openSessionIndex = Assert.Single(attendanceEntity!.GetIndexes()
-            .Where(index => index.Properties.Any(property => property.Name == nameof(AttendanceSession.EmployeeId))
-                && index.IsUnique));
+        var openSessionIndex = Assert.Single(
+            attendanceEntity!.GetIndexes(),
+            index => index.Properties.Any(property => property.Name == nameof(AttendanceSession.EmployeeId))
+                && index.IsUnique);
         Assert.Equal("\"CheckOutUtc\" IS NULL", openSessionIndex.GetFilter());
 
         var breakEntity = model.FindEntityType(typeof(BreakRecord));
         Assert.NotNull(breakEntity);
-        var openBreakIndex = Assert.Single(breakEntity!.GetIndexes()
-            .Where(index => index.Properties.Any(property => property.Name == nameof(BreakRecord.AttendanceSessionId))
-                && index.IsUnique));
+        var openBreakIndex = Assert.Single(
+            breakEntity!.GetIndexes(),
+            index => index.Properties.Any(property => property.Name == nameof(BreakRecord.AttendanceSessionId))
+                && index.IsUnique);
         Assert.Equal("\"Status\" = 1", openBreakIndex.GetFilter());
         Assert.Equal("IX_break_records_OneOpenPerSession", openBreakIndex.GetDatabaseName());
 
         var overtimeEntity = model.FindEntityType(typeof(OvertimeRecord));
         Assert.NotNull(overtimeEntity);
-        var activeOvertimeIndex = Assert.Single(overtimeEntity!.GetIndexes()
-            .Where(index => index.Properties.Any(property => property.Name == nameof(OvertimeRecord.AttendanceSessionId))
-                && index.IsUnique));
+        var activeOvertimeIndex = Assert.Single(
+            overtimeEntity!.GetIndexes(),
+            index => index.Properties.Any(property => property.Name == nameof(OvertimeRecord.AttendanceSessionId))
+                && index.IsUnique);
         Assert.Equal("\"Status\" IN (1, 2)", activeOvertimeIndex.GetFilter());
         Assert.Equal("IX_overtime_records_OneActivePerSession", activeOvertimeIndex.GetDatabaseName());
 
         var transactionEntity = model.FindEntityType(typeof(FinancialTransaction));
         Assert.NotNull(transactionEntity);
-        var idempotencyIndex = Assert.Single(transactionEntity!.GetIndexes()
-            .Where(index => index.Properties.Any(property => property.Name == nameof(FinancialTransaction.IdempotencyKey))));
+        var idempotencyIndex = Assert.Single(
+            transactionEntity!.GetIndexes(),
+            index => index.Properties.Any(property => property.Name == nameof(FinancialTransaction.IdempotencyKey)));
 
         Assert.True(idempotencyIndex.IsUnique);
         Assert.Equal("\"IdempotencyKey\" IS NOT NULL", idempotencyIndex.GetFilter());
 
-        var reversalIndex = Assert.Single(transactionEntity.GetIndexes()
-            .Where(index => index.Properties.Any(property => property.Name == nameof(FinancialTransaction.ReversesTransactionId))));
+        var reversalIndex = Assert.Single(
+            transactionEntity.GetIndexes(),
+            index => index.Properties.Any(property => property.Name == nameof(FinancialTransaction.ReversesTransactionId)));
         Assert.True(reversalIndex.IsUnique);
         Assert.Equal("\"ReversesTransactionId\" IS NOT NULL", reversalIndex.GetFilter());
 
         var paymentEntity = model.FindEntityType(typeof(EmployeePayment));
         Assert.NotNull(paymentEntity);
-        var paymentIdempotencyIndex = Assert.Single(paymentEntity!.GetIndexes()
-            .Where(index => index.Properties.Any(property => property.Name == nameof(EmployeePayment.IdempotencyKey))));
+        var paymentIdempotencyIndex = Assert.Single(
+            paymentEntity!.GetIndexes(),
+            index => index.Properties.Any(property => property.Name == nameof(EmployeePayment.IdempotencyKey)));
         Assert.True(paymentIdempotencyIndex.IsUnique);
         Assert.Equal("\"IdempotencyKey\" IS NOT NULL", paymentIdempotencyIndex.GetFilter());
     }
