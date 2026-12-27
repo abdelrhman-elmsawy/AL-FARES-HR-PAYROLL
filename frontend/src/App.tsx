@@ -19,6 +19,7 @@ import ReportsPage from "./ReportsPage";
 import LoginPage from "./LoginPage";
 import { apiRequest, Employee, LoginResponse } from "./api";
 import { DailyAttendanceItem, DailyAttendanceResponse } from "./attendanceTypes";
+import { formatCairoTime, getCairoDate } from "./dateUtils";
 import BreaksPage from "./BreaksPage";
 
 type Section =
@@ -91,26 +92,8 @@ function EmptyState({ title, detail }: { title: string; detail: string }) {
   );
 }
 
-function cairoDate() {
-  const parts = new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Africa/Cairo",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit"
-  }).formatToParts(new Date());
-  const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
-  return `${values.year}-${values.month}-${values.day}`;
-}
-
-function formatDashboardTime(value: string | null) {
-  return value
-    ? new Intl.DateTimeFormat("ar-EG", {
-        timeZone: "Africa/Cairo",
-        hour: "2-digit",
-        minute: "2-digit"
-      }).format(new Date(value))
-    : "—";
-}
+const cairoDate = getCairoDate;
+const formatDashboardTime = formatCairoTime;
 
 function attendanceLabel(status: DailyAttendanceItem["status"]) {
   if (status === null) return "لم يسجل";

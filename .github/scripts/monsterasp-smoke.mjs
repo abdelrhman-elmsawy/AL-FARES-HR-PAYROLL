@@ -166,7 +166,7 @@ try {
       assert.equal(
         body.status,
         "compatible",
-        `Database schema is ${body.status ?? "missing"}; missing: ${JSON.stringify(body.missing ?? [])}`,
+        `Database schema is ${body.status ?? "missing"}; missing: ${JSON.stringify(body.missing ?? body.missingCount ?? [])}`,
       );
       assert.equal(body.schema, "AlFares PostgreSQL upgrades 002-004");
     }

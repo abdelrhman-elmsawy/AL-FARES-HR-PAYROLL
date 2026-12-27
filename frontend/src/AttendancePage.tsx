@@ -2,31 +2,14 @@ import { useCallback, useEffect, useState } from "react";
 import { CalendarDays, CheckCircle2, Clock3, LogIn, LogOut, RefreshCw, Search, ShieldCheck, Users } from "lucide-react";
 import { apiRequest, ApiError } from "./api";
 import { DailyAttendanceItem, DailyAttendanceResponse } from "./attendanceTypes";
+import { formatCairoTime, getCairoDate } from "./dateUtils";
 
 type AttendancePageProps = {
   token: string;
   canRecord: boolean;
 };
 
-function getCairoDate() {
-  const parts = new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Africa/Cairo",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit"
-  }).formatToParts(new Date());
-  const values = Object.fromEntries(parts.map(part => [part.type, part.value]));
-  return `${values.year}-${values.month}-${values.day}`;
-}
-
-function formatTime(value: string | null) {
-  if (!value) return "—";
-  return new Intl.DateTimeFormat("ar-EG", {
-    timeZone: "Africa/Cairo",
-    hour: "2-digit",
-    minute: "2-digit"
-  }).format(new Date(value));
-}
+const formatTime = formatCairoTime;
 
 function statusText(status: DailyAttendanceItem["status"]) {
   if (status === null) return "لم يسجل الحضور";

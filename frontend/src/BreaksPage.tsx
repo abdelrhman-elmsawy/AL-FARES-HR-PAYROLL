@@ -3,6 +3,7 @@ import type { FormEvent } from "react";
 import { CalendarDays, CheckCircle2, Coffee, LogIn, LogOut, RefreshCw, Timer } from "lucide-react";
 import { ApiError, apiRequest } from "./api";
 import { DailyAttendanceItem, DailyAttendanceResponse } from "./attendanceTypes";
+import { formatCairoTime, getCairoDate } from "./dateUtils";
 
 type BreakType = "lunch" | "personalPermission" | "officialMission" | "other";
 type BreakStatus = "open" | "completed" | "cancelled" | "corrected";
@@ -17,14 +18,8 @@ const typeLabels: Record<BreakType, string> = {
 const statusLabels: Record<BreakStatus, string> = {
   open: "خارج الآن", completed: "مكتمل", cancelled: "ملغي", corrected: "مصحح"
 };
-function cairoDate() {
-  const parts = new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Cairo", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date());
-  const values = Object.fromEntries(parts.map(part => [part.type, part.value]));
-  return values.year + "-" + values.month + "-" + values.day;
-}
-function displayTime(value: string | null) {
-  return value ? new Intl.DateTimeFormat("ar-EG", { timeZone: "Africa/Cairo", hour: "2-digit", minute: "2-digit" }).format(new Date(value)) : "—";
-}
+const cairoDate = getCairoDate;
+const displayTime = formatCairoTime;
 
 export default function BreaksPage({ token, employeeMode, canViewAll }: {
   token: string; employeeMode: boolean; canViewAll: boolean;
