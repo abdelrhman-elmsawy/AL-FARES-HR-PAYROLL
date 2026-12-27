@@ -3,6 +3,8 @@ services:
     image: postgres:16-alpine
     container_name: al-fares-postgres
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-alfare_hr}
       POSTGRES_USER: ${POSTGRES_USER:-alfare_app}
@@ -13,6 +15,9 @@ services:
     volumes:
       - al_fares_postgres_data:/var/lib/postgresql/data
       - ./backend/database/001_initial_schema.sql:/docker-entrypoint-initdb.d/001_initial_schema.sql:ro
+      - ./backend/database/002_financial_reversal_uniqueness.sql:/docker-entrypoint-initdb.d/002_financial_reversal_uniqueness.sql:ro
+      - ./backend/database/003_attendance_overtime_active_uniqueness.sql:/docker-entrypoint-initdb.d/003_attendance_overtime_active_uniqueness.sql:ro
+      - ./backend/database/004_payroll_payment_idempotency.sql:/docker-entrypoint-initdb.d/004_payroll_payment_idempotency.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-alfare_app} -d ${POSTGRES_DB:-alfare_hr}"]
       interval: 10s
@@ -25,6 +30,8 @@ services:
       dockerfile: backend/AlFares.Api/Dockerfile
     container_name: al-fares-api
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
     environment:
       ASPNETCORE_URLS: http://+:8080
       ConnectionStrings__DefaultConnection: Host=postgres;Port=5432;Database=${POSTGRES_DB:-alfare_hr};Username=${POSTGRES_USER:-alfare_app};Password=${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in your local .env file}
@@ -46,10 +53,12 @@ services:
       dockerfile: Dockerfile
     container_name: al-fares-frontend
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
     depends_on:
       - api
     ports:
-      - "127.0.0.1:3000:80"
+      - "127.0.0.1:3000:8080"
 
 volumes:
   al_fares_postgres_data:

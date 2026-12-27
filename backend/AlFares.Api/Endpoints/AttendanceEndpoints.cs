@@ -364,6 +364,7 @@ public static class AttendanceEndpoints
                 request, principal, db, hasher, isCheckIn: true, cancellationToken);
         })
         .RequireAuthorization(policy => policy.RequireRole(AppRoles.Manager, AppRoles.Supervisor))
+        .RequireRateLimiting("shared_pin")
         .WithName("SharedDeviceCheckIn");
 
         attendance.MapPost("/shared/check-out", async (
@@ -377,6 +378,7 @@ public static class AttendanceEndpoints
                 request, principal, db, hasher, isCheckIn: false, cancellationToken);
         })
         .RequireAuthorization(policy => policy.RequireRole(AppRoles.Manager, AppRoles.Supervisor))
+        .RequireRateLimiting("shared_pin")
         .WithName("SharedDeviceCheckOut");
 
         attendance.MapGet("/breaks", async (

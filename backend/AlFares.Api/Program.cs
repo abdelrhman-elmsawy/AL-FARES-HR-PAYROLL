@@ -8,6 +8,7 @@ using AlFares.Api.Data;
 using AlFares.Api.Domain;
 using AlFares.Api.Endpoints;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
@@ -135,8 +136,15 @@ builder.Services.AddCors(options =>
         policy.WithOrigins(frontendOrigin).AllowAnyHeader().AllowAnyMethod());
 });
 
+builder.Services.Configure<ForwardedHeadersOptions>(options =>
+{
+    options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+    options.ForwardLimit = 2;
+});
+
 builder.Services.AddRateLimiter(options =>
 {
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
     options.AddPolicy("login", httpContext =>
         RateLimitPartition.GetFixedWindowLimiter(
             partitionKey: httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
@@ -147,11 +155,36 @@ builder.Services.AddRateLimiter(options =>
                 QueueLimit = 0,
                 AutoReplenishment = true
             }));
+    options.AddPolicy("shared_pin", httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey: httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            factory: _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 10,
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0,
+                AutoReplenishment = true
+            }));
 });
 
 var app = builder.Build();
 
+app.UseForwardedHeaders();
 app.UseExceptionHandler();
+app.Use(async (context, next) =>
+{
+    context.Response.Headers.TryAdd("X-Content-Type-Options", "nosniff");
+    context.Response.Headers.TryAdd("X-Frame-Options", "DENY");
+    context.Response.Headers.TryAdd("Referrer-Policy", "strict-origin-when-cross-origin");
+    if (context.Request.Path.StartsWithSegments("/api/auth")
+        || context.Request.Path.StartsWithSegments("/api/payroll")
+        || context.Request.Path.StartsWithSegments("/api/finance"))
+    {
+        context.Response.Headers["Cache-Control"] = "no-store";
+        context.Response.Headers["Pragma"] = "no-cache";
+    }
+    await next();
+});
 app.UseHttpsRedirection();
 app.UseCors("Frontend");
 app.UseRateLimiter();
@@ -282,7 +315,9 @@ if (databaseConfigured)
             return missing.Count == 0
                 ? Results.Ok(new { status = "compatible", schema = "AlFares PostgreSQL upgrades 002-004" })
                 : Results.Json(
-                    new { status = "incompatible", missing },
+                    app.Environment.IsDevelopment()
+                        ? new { status = "incompatible", missing = (object)missing }
+                        : new { status = "incompatible", missingCount = (object)missing.Count },
                     statusCode: StatusCodes.Status503ServiceUnavailable);
         }
         finally
