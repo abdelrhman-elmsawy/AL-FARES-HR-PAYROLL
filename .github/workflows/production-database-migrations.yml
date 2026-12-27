@@ -37,6 +37,7 @@ jobs:
   migrate:
     name: Preflight / migrate / verify production PostgreSQL
     runs-on: ubuntu-latest
+    environment: production
     timeout-minutes: 20
     env:
       PGHOST: ${{ secrets.PRODUCTION_PGHOST }}
@@ -56,6 +57,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           ref: main
+          persist-credentials: false
 
       - name: Require main branch
         shell: bash
