@@ -1,6 +1,7 @@
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import { Check, ChevronDown, CircleDollarSign, ClipboardList, CreditCard, FileText, RefreshCw, Wallet, X } from "lucide-react";
 import { ApiError, apiRequest } from "./api";
+import { formatCairoDateTime, getCairoDate } from "./dateUtils";
 
 type PayrollStatus = "draft" | "calculated" | "reviewed" | "approved" | "partiallyPaid" | "paid" | "cancelled";
 type PayrollLineType =
@@ -98,13 +99,7 @@ const PAYMENT_METHODS: { value: PaymentMethod; label: string }[] = [
   { value: "other", label: "أخرى" }
 ];
 
-function cairoDate() {
-  const parts = new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Africa/Cairo", year: "numeric", month: "2-digit", day: "2-digit"
-  }).formatToParts(new Date());
-  const values = Object.fromEntries(parts.map(part => [part.type, part.value]));
-  return values.year + "-" + values.month + "-" + values.day;
-}
+const cairoDate = getCairoDate;
 
 function money(value: number) {
   return value.toLocaleString("ar-EG", {
@@ -119,11 +114,7 @@ function formatDate(value: string) {
   }).format(new Date(year, month - 1, day));
 }
 
-function formatDateTime(value: string) {
-  return new Intl.DateTimeFormat("ar-EG", {
-    timeZone: "Africa/Cairo", dateStyle: "medium", timeStyle: "short"
-  }).format(new Date(value));
-}
+const formatDateTime = formatCairoDateTime;
 
 function methodLabel(value: string) {
   const normalized = value.trim().toLowerCase();

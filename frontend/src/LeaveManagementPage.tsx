@@ -1,6 +1,7 @@
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import { CalendarDays, Check, Plus, RefreshCw, ShieldCheck, X } from "lucide-react";
 import { ApiError, apiRequest, Employee } from "./api";
+import { getCairoDate } from "./dateUtils";
 
 type LeaveType = {
   id: string;
@@ -25,18 +26,7 @@ type LeaveRequest = {
   createdAtUtc: string;
 };
 
-function todayInCairo() {
-  const values = new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Africa/Cairo",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit"
-  }).formatToParts(new Date()).reduce<Record<string, string>>((result, part) => {
-    result[part.type] = part.value;
-    return result;
-  }, {});
-  return values.year + "-" + values.month + "-" + values.day;
-}
+const todayInCairo = getCairoDate;
 
 function statusLabel(status: LeaveRequest["status"]) {
   if (status === "pending") return "في انتظار المراجعة";

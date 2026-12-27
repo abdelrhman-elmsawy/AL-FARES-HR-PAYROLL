@@ -1,6 +1,7 @@
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { ArrowDownLeft, ArrowUpRight, BadgeDollarSign, Check, RefreshCw, RotateCcw, ShieldCheck, Wallet, X } from "lucide-react";
 import { ApiError, apiRequest, Employee } from "./api";
+import { formatCairoDate, getCairoDate } from "./dateUtils";
 
 type TransactionType = "advance" | "withdrawal" | "deduction" | "bonus" | "advanceRepayment" | "adjustment" | "reversal";
 type Direction = "addsToEmployeeBalance" | "reducesEmployeeBalance";
@@ -39,13 +40,7 @@ const TYPE_OPTIONS: { value: Exclude<TransactionType, "reversal">; label: string
   { value: "adjustment", label: "تسوية يدوية" }
 ];
 
-function cairoDate() {
-  const parts = new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Africa/Cairo", year: "numeric", month: "2-digit", day: "2-digit"
-  }).formatToParts(new Date());
-  const values = Object.fromEntries(parts.map(part => [part.type, part.value]));
-  return values.year + "-" + values.month + "-" + values.day;
-}
+const cairoDate = getCairoDate;
 
 function typeLabel(type: TransactionType) {
   const option = TYPE_OPTIONS.find(item => item.value === type);
@@ -64,11 +59,7 @@ function money(value: number) {
   return value.toLocaleString("ar-EG", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " ج.م";
 }
 
-function formatDate(value: string) {
-  return new Intl.DateTimeFormat("ar-EG", {
-    timeZone: "Africa/Cairo", year: "numeric", month: "2-digit", day: "2-digit"
-  }).format(new Date(value));
-}
+const formatDate = formatCairoDate;
 
 function queryString(values: Record<string, string>) {
   const params = new URLSearchParams();

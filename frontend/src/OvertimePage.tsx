@@ -2,6 +2,7 @@ import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { Check, Clock3, RefreshCw, ShieldCheck, X } from "lucide-react";
 import { ApiError, apiRequest } from "./api";
 import { DailyAttendanceItem, DailyAttendanceResponse } from "./attendanceTypes";
+import { getCairoDate } from "./dateUtils";
 
 type OvertimeRecord = {
   id: string;
@@ -22,13 +23,7 @@ type OvertimeRecord = {
   reviewedAtUtc: string | null;
 };
 
-function cairoDate() {
-  const parts = new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Africa/Cairo", year: "numeric", month: "2-digit", day: "2-digit"
-  }).formatToParts(new Date());
-  const values = Object.fromEntries(parts.map(part => [part.type, part.value]));
-  return values.year + "-" + values.month + "-" + values.day;
-}
+const cairoDate = getCairoDate;
 
 function statusLabel(status: OvertimeRecord["status"]) {
   if (status === "pending") return "في انتظار الاعتماد";

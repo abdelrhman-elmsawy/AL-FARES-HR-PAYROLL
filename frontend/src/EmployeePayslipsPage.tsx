@@ -1,6 +1,7 @@
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import { FileText, KeyRound, LockKeyhole, Printer, RefreshCw, X } from "lucide-react";
 import { ApiError, apiRequest } from "./api";
+import { formatCairoDateTime } from "./dateUtils";
 
 type PayrollStatus = "approved" | "partiallyPaid" | "paid";
 type PayrollLineType =
@@ -69,11 +70,7 @@ function formatDate(value: string) {
     .format(new Date(year, month - 1, day));
 }
 
-function formatDateTime(value: string) {
-  return new Intl.DateTimeFormat("ar-EG", {
-    timeZone: "Africa/Cairo", dateStyle: "medium", timeStyle: "short"
-  }).format(new Date(value));
-}
+const formatDateTime = formatCairoDateTime;
 
 function paymentMethodLabel(value: string) {
   const normalized = value.trim().toLowerCase().replace(/\s+/g, "");

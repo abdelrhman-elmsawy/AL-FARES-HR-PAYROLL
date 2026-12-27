@@ -1,6 +1,7 @@
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import { CalendarDays, Clock3, Plus, RefreshCw, Save, Settings2 } from "lucide-react";
 import { apiRequest, ApiError } from "./api";
+import { getCairoDate } from "./dateUtils";
 
 type WorkShift = {
   id: string;
@@ -43,13 +44,7 @@ type ShiftForm = {
 
 const DAY_NAMES = ["الأحد", "الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت"];
 
-function cairoDate() {
-  const parts = new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Africa/Cairo", year: "numeric", month: "2-digit", day: "2-digit"
-  }).formatToParts(new Date());
-  const map = Object.fromEntries(parts.map(part => [part.type, part.value]));
-  return `${map.year}-${map.month}-${map.day}`;
-}
+const cairoDate = getCairoDate;
 
 const blankShift: ShiftForm = {
   code: "",

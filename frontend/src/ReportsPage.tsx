@@ -1,6 +1,7 @@
 import { useCallback, useState } from "react";
 import { Download, FileBarChart, RefreshCw } from "lucide-react";
 import { ApiError, apiRequest } from "./api";
+import { formatCairoTime, getCairoDate } from "./dateUtils";
 
 type ReportKind = "attendance" | "finance" | "payroll";
 type AttendanceRow = {
@@ -22,18 +23,8 @@ type PayrollRow = {
   netPayable: number; paidAmount: number;
 };
 
-function cairoDate() {
-  const parts = new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Africa/Cairo", year: "numeric", month: "2-digit", day: "2-digit"
-  }).formatToParts(new Date());
-  const values = Object.fromEntries(parts.map(part => [part.type, part.value]));
-  return values.year + "-" + values.month + "-" + values.day;
-}
-function formatTime(value: string | null) {
-  return value ? new Intl.DateTimeFormat("ar-EG", {
-    timeZone: "Africa/Cairo", hour: "2-digit", minute: "2-digit"
-  }).format(new Date(value)) : "—";
-}
+const cairoDate = getCairoDate;
+const formatTime = formatCairoTime;
 function money(value: number) {
   return value.toLocaleString("ar-EG", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " ج.م";
 }
