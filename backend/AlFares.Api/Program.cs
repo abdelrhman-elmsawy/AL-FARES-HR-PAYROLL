@@ -288,6 +288,47 @@ if (databaseConfigured)
                           AND column_name = 'IdempotencyKey'
                           AND data_type = 'character varying'
                           AND character_maximum_length = 100
+                    ),
+                    EXISTS (
+                        SELECT 1
+                        FROM information_schema.columns
+                        WHERE table_schema = 'public'
+                          AND table_name = 'employee_salary_rules'
+                          AND column_name = 'WeeklySalary'
+                    ),
+                    EXISTS (
+                        SELECT 1
+                        FROM information_schema.columns
+                        WHERE table_schema = 'public'
+                          AND table_name = 'employee_salary_rules'
+                          AND column_name = 'PayCycle'
+                    ),
+                    EXISTS (
+                        SELECT 1
+                        FROM information_schema.columns
+                        WHERE table_schema = 'public'
+                          AND table_name = 'payroll_periods'
+                          AND column_name = 'PayCycle'
+                    ),
+                    EXISTS (
+                        SELECT 1
+                        FROM pg_class index_class
+                        JOIN pg_namespace index_schema ON index_schema.oid = index_class.relnamespace
+                        JOIN pg_index index_info ON index_info.indexrelid = index_class.oid
+                        JOIN pg_class table_class ON table_class.oid = index_info.indrelid
+                        WHERE index_schema.nspname = 'public'
+                          AND index_class.relname = 'IX_payroll_periods_ActiveCompanyCycleDates'
+                          AND table_class.relname = 'payroll_periods'
+                          AND index_info.indisunique
+                          AND index_info.indisvalid
+                    ),
+                    to_regclass('public.advance_plans') IS NOT NULL,
+                    EXISTS (
+                        SELECT 1
+                        FROM information_schema.columns
+                        WHERE table_schema = 'public'
+                          AND table_name = 'financial_transactions'
+                          AND column_name = 'AdvancePlanId'
                     );
                 """;
 
@@ -311,9 +352,21 @@ if (databaseConfigured)
                 missing.Add("payroll idempotency unique index");
             if (!reader.GetBoolean(4))
                 missing.Add("employee_payments.IdempotencyKey varchar(100)");
+            if (!reader.GetBoolean(5))
+                missing.Add("employee_salary_rules.WeeklySalary");
+            if (!reader.GetBoolean(6))
+                missing.Add("employee_salary_rules.PayCycle");
+            if (!reader.GetBoolean(7))
+                missing.Add("payroll_periods.PayCycle");
+            if (!reader.GetBoolean(8))
+                missing.Add("payroll_periods active cycle-dates unique index");
+            if (!reader.GetBoolean(9))
+                missing.Add("advance_plans table");
+            if (!reader.GetBoolean(10))
+                missing.Add("financial_transactions.AdvancePlanId");
 
             return missing.Count == 0
-                ? Results.Ok(new { status = "compatible", schema = "AlFares PostgreSQL upgrades 002-004" })
+                ? Results.Ok(new { status = "compatible", schema = "AlFares PostgreSQL upgrades 002-005" })
                 : Results.Json(
                     app.Environment.IsDevelopment()
                         ? new { status = "incompatible", missing = (object)missing }
@@ -329,7 +382,7 @@ if (databaseConfigured)
 else
 {
     app.MapGet("/health/schema", () => Results.Json(
-        new { status = "not_configured", schema = "AlFares PostgreSQL upgrades 002-004" },
+        new { status = "not_configured", schema = "AlFares PostgreSQL upgrades 002-005" },
         statusCode: StatusCodes.Status503ServiceUnavailable))
         .WithName("DatabaseSchemaHealthCheck").WithTags("System");
 }
@@ -459,6 +512,7 @@ app.MapLeaveEndpoints();
 app.MapOvertimeEndpoints();
 app.MapFinancialEndpoints();
 app.MapPayrollEndpoints();
+app.MapAdminEndpoints();
 
 if (databaseConfigured)
 {
@@ -504,7 +558,7 @@ static async Task ApplyBaselineSchemaAsync(IServiceProvider services, IConfigura
                 'companies', 'employees', 'work_shifts', 'company_work_schedules',
                 'employee_attendance_pins', 'leave_types', 'employee_salary_rules',
                 'employee_work_schedules', 'attendance_sessions', 'attendance_events',
-                'break_records', 'financial_transactions', 'payroll_periods', 'payroll_items',
+                'break_records', 'advance_plans', 'financial_transactions', 'payroll_periods', 'payroll_items',
                 'payroll_line_items', 'employee_payments', 'payment_allocations', 'audit_logs',
                 'AspNetRoles', 'AspNetUsers', 'AspNetRoleClaims', 'AspNetUserClaims',
                 'AspNetUserLogins', 'AspNetUserRoles', 'AspNetUserTokens',
@@ -513,17 +567,17 @@ static async Task ApplyBaselineSchemaAsync(IServiceProvider services, IConfigura
             """;
         var existingBaselineTableCount = Convert.ToInt32(await baselineCountCommand.ExecuteScalarAsync());
 
-        // Skip only when every one of the 27 known baseline tables already exists.
+        // Skip when all 28 baseline tables (or legacy 27 pre-005 tables) already exist.
         // Apply the script only to an entirely empty public schema; refuse partial or unrelated
         // schemas so an existing database is never silently modified.
-        if (existingBaselineTableCount == 27)
+        if (existingBaselineTableCount >= 27)
             return;
 
         if (existingTableCount > 0)
         {
             throw new InvalidOperationException(
                 $"The public database schema is not empty and the complete baseline is missing " +
-                $"({existingBaselineTableCount}/27 baseline tables found). " +
+                $"({existingBaselineTableCount}/28 baseline tables found). " +
                 "Refusing to apply the baseline automatically; use a reviewed database migration.");
         }
 

@@ -20,6 +20,7 @@ public sealed class AlFaresDbContext(DbContextOptions<AlFaresDbContext> options)
     public DbSet<AttendanceEvent> AttendanceEvents => Set<AttendanceEvent>();
     public DbSet<BreakRecord> BreakRecords => Set<BreakRecord>();
     public DbSet<OvertimeRecord> OvertimeRecords => Set<OvertimeRecord>();
+    public DbSet<AdvancePlan> AdvancePlans => Set<AdvancePlan>();
     public DbSet<FinancialTransaction> FinancialTransactions => Set<FinancialTransaction>();
     public DbSet<PayrollPeriod> PayrollPeriods => Set<PayrollPeriod>();
     public DbSet<PayrollItem> PayrollItems => Set<PayrollItem>();
@@ -72,13 +73,17 @@ public sealed class AlFaresDbContext(DbContextOptions<AlFaresDbContext> options)
             {
                 table.HasCheckConstraint("ck_salary_rule_date_range", "\"EffectiveTo\" IS NULL OR \"EffectiveTo\" >= \"EffectiveFrom\"");
                 table.HasCheckConstraint("ck_salary_rule_grace_minutes", "\"GraceMinutes\" >= 0");
+                table.HasCheckConstraint("ck_salary_rule_pay_cycle", "\"PayCycle\" IN (1, 2, 3)");
             });
             entity.HasKey(x => x.Id);
             entity.Property(x => x.MonthlySalary).HasPrecision(12, 2);
+            entity.Property(x => x.WeeklySalary).HasPrecision(12, 2);
             entity.Property(x => x.DailyRate).HasPrecision(12, 2);
             entity.Property(x => x.HourlyRate).HasPrecision(12, 4);
             entity.Property(x => x.MonthlyDayDivisor).HasPrecision(6, 2);
+            entity.Property(x => x.WeeklyDayDivisor).HasPrecision(5, 2);
             entity.Property(x => x.DailyHours).HasPrecision(5, 2);
+            entity.Property(x => x.PayCycle).HasDefaultValue(PayCycle.Monthly);
             entity.Property(x => x.LateDeductionRate).HasPrecision(12, 4);
             entity.Property(x => x.AbsenceDeductionRate).HasPrecision(12, 2);
             entity.Property(x => x.OvertimeRate).HasPrecision(12, 4);
@@ -247,6 +252,26 @@ public sealed class AlFaresDbContext(DbContextOptions<AlFaresDbContext> options)
                 .OnDelete(DeleteBehavior.Restrict);
         });
 
+        modelBuilder.Entity<AdvancePlan>(entity =>
+        {
+            entity.ToTable("advance_plans", table =>
+            {
+                table.HasCheckConstraint("ck_advance_plan_total_positive", "\"TotalAmount\" > 0");
+                table.HasCheckConstraint("ck_advance_plan_installment_count", "\"InstallmentCount\" BETWEEN 1 AND 52");
+                table.HasCheckConstraint("ck_advance_plan_frequency", "\"Frequency\" IN (1, 2, 3)");
+            });
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.TotalAmount).HasPrecision(12, 2);
+            entity.Property(x => x.Description).HasMaxLength(1000).IsRequired();
+            entity.Property(x => x.IdempotencyKey).HasMaxLength(100);
+            entity.HasIndex(x => new { x.CompanyId, x.EmployeeId });
+            entity.HasIndex(x => x.IdempotencyKey).IsUnique().HasFilter("\"IdempotencyKey\" IS NOT NULL");
+            entity.HasOne<Company>().WithMany().HasForeignKey(x => x.CompanyId)
+                .OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne(x => x.Employee).WithMany().HasForeignKey(x => x.EmployeeId)
+                .OnDelete(DeleteBehavior.Restrict);
+        });
+
         modelBuilder.Entity<FinancialTransaction>(entity =>
         {
             entity.ToTable("financial_transactions", table =>
@@ -261,10 +286,14 @@ public sealed class AlFaresDbContext(DbContextOptions<AlFaresDbContext> options)
             entity.HasIndex(x => x.IdempotencyKey).IsUnique().HasFilter("\"IdempotencyKey\" IS NOT NULL");
             entity.HasIndex(x => x.ReversesTransactionId).IsUnique()
                 .HasFilter("\"ReversesTransactionId\" IS NOT NULL");
+            entity.HasIndex(x => x.AdvancePlanId)
+                .HasFilter("\"AdvancePlanId\" IS NOT NULL");
             entity.HasOne(x => x.Employee).WithMany(x => x.FinancialTransactions)
                 .HasForeignKey(x => x.EmployeeId).OnDelete(DeleteBehavior.Restrict);
             entity.HasOne<FinancialTransaction>().WithMany()
                 .HasForeignKey(x => x.ReversesTransactionId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne(x => x.AdvancePlan).WithMany(x => x.Installments)
+                .HasForeignKey(x => x.AdvancePlanId).OnDelete(DeleteBehavior.Restrict);
         });
 
         modelBuilder.Entity<PayrollPeriod>(entity =>
@@ -272,9 +301,14 @@ public sealed class AlFaresDbContext(DbContextOptions<AlFaresDbContext> options)
             entity.ToTable("payroll_periods", table =>
             {
                 table.HasCheckConstraint("ck_payroll_period_date_range", "\"EndsOn\" >= \"StartsOn\"");
+                table.HasCheckConstraint("ck_payroll_period_pay_cycle", "\"PayCycle\" BETWEEN 0 AND 3");
             });
             entity.HasKey(x => x.Id);
-            entity.HasIndex(x => new { x.CompanyId, x.StartsOn, x.EndsOn }).IsUnique();
+            entity.Property(x => x.PayCycle).HasDefaultValue(PayCycle.All);
+            entity.HasIndex(x => new { x.CompanyId, x.PayCycle, x.StartsOn, x.EndsOn })
+                .IsUnique()
+                .HasDatabaseName("IX_payroll_periods_ActiveCompanyCycleDates")
+                .HasFilter("\"Status\" <> 7");
             entity.HasOne<Company>().WithMany().HasForeignKey(x => x.CompanyId)
                 .OnDelete(DeleteBehavior.Restrict);
             entity.HasMany(x => x.Items).WithOne(x => x.PayrollPeriod)

@@ -332,5 +332,180 @@ public static partial class PayrollEndpoints
         })
         .RequireAuthorization(policy => policy.RequireRole(AppRoles.Manager, AppRoles.Accountant))
         .WithName("RecordPayrollPayment");
+
+        group.MapPost("/{periodId:guid}/bulk-pay", async (
+            Guid periodId,
+            BulkPayrollPaymentRequest request,
+            ClaimsPrincipal principal,
+            AlFaresDbContext db,
+            CancellationToken cancellationToken) =>
+        {
+            if (!TryCompany(principal, out var companyId)
+                || !TryActor(principal, out var actorId))
+                return Results.Unauthorized();
+
+            var methodInput = request.PaymentMethod?.Trim();
+            var paymentMethods = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["cash"] = "Cash",
+                ["bankTransfer"] = "Bank transfer",
+                ["mobileWallet"] = "Mobile wallet",
+                ["cheque"] = "Cheque",
+                ["other"] = "Other"
+            };
+            if (string.IsNullOrWhiteSpace(methodInput)
+                || !paymentMethods.TryGetValue(methodInput, out var paymentMethod))
+                return Results.ValidationProblem(new Dictionary<string, string[]>
+                {
+                    ["paymentMethod"] = ["طريقة الدفع غير صحيحة."]
+                });
+
+            var referenceNumber = string.IsNullOrWhiteSpace(request.ReferenceNumber)
+                ? null
+                : request.ReferenceNumber.Trim();
+            if (referenceNumber?.Length > 100)
+                return Results.ValidationProblem(new Dictionary<string, string[]>
+                {
+                    ["referenceNumber"] = ["رقم المرجع لا يزيد عن 100 حرف."]
+                });
+
+            var baseIdempotencyKey = string.IsNullOrWhiteSpace(request.IdempotencyKey)
+                ? null
+                : request.IdempotencyKey.Trim();
+            if (baseIdempotencyKey?.Length > 60)
+                return Results.ValidationProblem(new Dictionary<string, string[]>
+                {
+                    ["idempotencyKey"] = ["مفتاح منع التكرار لا يزيد عن 60 حرفًا للصرف الجماعي."]
+                });
+
+            await using var transaction = await db.Database.BeginTransactionAsync(
+                IsolationLevel.Serializable, cancellationToken);
+
+            var period = await db.PayrollPeriods
+                .Include(item => item.Items)
+                .FirstOrDefaultAsync(item => item.Id == periodId && item.CompanyId == companyId,
+                    cancellationToken);
+            if (period is null)
+                return Results.NotFound();
+
+            if (period.Status is not (PayrollStatus.Approved or PayrollStatus.PartiallyPaid))
+                return Results.Conflict(new { message = "لا يمكن الصرف الجماعي إلا لفترة رواتب معتمدة." });
+
+            var selectedIds = request.PayrollItemIds is { Count: > 0 }
+                ? request.PayrollItemIds.ToHashSet()
+                : null;
+
+            var payableItems = period.Items
+                .Where(item => item.BalanceDue > 0
+                    && (selectedIds is null || selectedIds.Contains(item.Id)))
+                .OrderBy(item => item.EmployeeId)
+                .ToList();
+
+            if (payableItems.Count == 0)
+                return Results.Conflict(new { message = "لا توجد أرصدة متبقية للصرف في هذه الفترة." });
+
+            var paidAtUtc = DateTimeOffset.UtcNow;
+            var recorded = new List<PayrollPaymentRecorded>(payableItems.Count);
+            decimal totalPaidNow = 0m;
+
+            foreach (var payrollItem in payableItems)
+            {
+                var amount = decimal.Round(payrollItem.NetPayable - payrollItem.PaidAmount, 2, MidpointRounding.AwayFromZero);
+                if (amount <= 0)
+                    continue;
+
+                var itemKey = baseIdempotencyKey is null
+                    ? null
+                    : $"{baseIdempotencyKey}:{payrollItem.Id:N}";
+                if (itemKey?.Length > 100)
+                    itemKey = itemKey[..100];
+
+                PayrollPaymentService.Apply(payrollItem, amount);
+                totalPaidNow += amount;
+
+                var payment = new EmployeePayment
+                {
+                    Id = Guid.NewGuid(),
+                    EmployeeId = payrollItem.EmployeeId,
+                    RecordedByUserId = actorId,
+                    Amount = amount,
+                    PaidAtUtc = paidAtUtc,
+                    PaymentMethod = paymentMethod,
+                    ReferenceNumber = referenceNumber,
+                    IdempotencyKey = itemKey
+                };
+                payment.Allocations.Add(new PaymentAllocation
+                {
+                    Id = Guid.NewGuid(),
+                    EmployeePaymentId = payment.Id,
+                    EmployeePayment = payment,
+                    PayrollItemId = payrollItem.Id,
+                    PayrollItem = payrollItem,
+                    Amount = amount
+                });
+                db.EmployeePayments.Add(payment);
+
+                recorded.Add(new PayrollPaymentRecorded(
+                    payment.Id,
+                    payrollItem.Id,
+                    payment.Amount,
+                    payment.PaidAtUtc,
+                    payment.PaymentMethod,
+                    payment.ReferenceNumber,
+                    payrollItem.PaidAmount,
+                    payrollItem.BalanceDue,
+                    period.Status));
+            }
+
+            var previousStatus = period.Status;
+            period.Status = period.Items.All(item => item.BalanceDue <= 0)
+                ? PayrollStatus.Paid
+                : PayrollStatus.PartiallyPaid;
+
+            var finalPayments = recorded
+                .Select(item => item with { PeriodStatus = period.Status })
+                .ToArray();
+
+            db.AuditLogs.Add(new AuditLog
+            {
+                Id = Guid.NewGuid(),
+                ActorUserId = actorId,
+                EntityName = "PayrollPeriod",
+                EntityId = period.Id.ToString(),
+                Action = "BulkPaid",
+                Reason = referenceNumber,
+                BeforeJson = JsonSerializer.Serialize(new { status = previousStatus }),
+                AfterJson = JsonSerializer.Serialize(new
+                {
+                    status = period.Status,
+                    paidCount = finalPayments.Length,
+                    totalPaidAmount = decimal.Round(totalPaidNow, 2, MidpointRounding.AwayFromZero),
+                    paymentMethod,
+                    referenceNumber
+                })
+            });
+
+            try
+            {
+                await db.SaveChangesAsync(cancellationToken);
+                await transaction.CommitAsync(cancellationToken);
+            }
+            catch (Exception exception) when (
+                PostgresErrorHelper.HasError(exception, "40001")
+                || PostgresErrorHelper.HasError(exception, PostgresErrorCodes.UniqueViolation))
+            {
+                await PostgresErrorHelper.SafeRollbackAsync(transaction);
+                return Results.Conflict(new { message = "تم تسجيل دفعات بالتزامن أو بنفس مفتاح الطلب؛ حدّث كشف الرواتب قبل المحاولة." });
+            }
+
+            return Results.Ok(new BulkPayrollPaymentResult(
+                period.Id,
+                period.Status,
+                finalPayments.Length,
+                decimal.Round(totalPaidNow, 2, MidpointRounding.AwayFromZero),
+                finalPayments));
+        })
+        .RequireAuthorization(policy => policy.RequireRole(AppRoles.Manager, AppRoles.Accountant))
+        .WithName("BulkPayPayrollPeriod");
     }
 }

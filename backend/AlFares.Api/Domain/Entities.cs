@@ -1,7 +1,10 @@
 namespace AlFares.Api.Domain;
 
 public enum EmploymentStatus { Active = 1, Suspended = 2, Terminated = 3 }
-public enum WageType { Monthly = 1, Daily = 2, Hourly = 3 }
+public enum WageType { Monthly = 1, Daily = 2, Hourly = 3, Weekly = 4 }
+public enum PayCycle { All = 0, Monthly = 1, Weekly = 2, BiWeekly = 3 }
+public enum AdvancePlanStatus { Pending = 1, Active = 2, Completed = 3, Cancelled = 4, Rejected = 5 }
+public enum InstallmentFrequency { Weekly = 1, BiWeekly = 2, Monthly = 3 }
 public enum LateDeductionMode { RecordOnly = 1, PerMinute = 2, PerHour = 3, FixedAmount = 4 }
 public enum AbsenceDeductionMode { RecordOnly = 1, PerScheduledDay = 2, FixedAmount = 3 }
 public enum OvertimeMode { Unpaid = 1, StandardHourly = 2, Multiplier = 3, FixedAmount = 4 }
@@ -54,10 +57,13 @@ public sealed class EmployeeSalaryRule
     public DateOnly? EffectiveTo { get; set; }
     public WageType WageType { get; set; }
     public decimal? MonthlySalary { get; set; }
+    public decimal? WeeklySalary { get; set; }
     public decimal? DailyRate { get; set; }
     public decimal? HourlyRate { get; set; }
     public decimal? MonthlyDayDivisor { get; set; }
+    public decimal? WeeklyDayDivisor { get; set; }
     public decimal? DailyHours { get; set; }
+    public PayCycle PayCycle { get; set; } = PayCycle.Monthly;
     public LateDeductionMode LateDeductionMode { get; set; } = LateDeductionMode.RecordOnly;
     public decimal? LateDeductionRate { get; set; }
     public int GraceMinutes { get; set; }
@@ -245,6 +251,29 @@ public sealed class FinancialTransaction
     public Guid? ApprovedByUserId { get; set; }
     public DateTimeOffset CreatedAtUtc { get; set; } = DateTimeOffset.UtcNow;
     public Guid? ReversesTransactionId { get; set; }
+    public Guid? AdvancePlanId { get; set; }
+    public AdvancePlan? AdvancePlan { get; set; }
+    public int? InstallmentNumber { get; set; }
+}
+
+public sealed class AdvancePlan
+{
+    public Guid Id { get; set; }
+    public Guid CompanyId { get; set; }
+    public Guid EmployeeId { get; set; }
+    public required Employee Employee { get; set; }
+    public decimal TotalAmount { get; set; }
+    public int InstallmentCount { get; set; }
+    public InstallmentFrequency Frequency { get; set; }
+    public DateOnly FirstDueDate { get; set; }
+    public AdvancePlanStatus Status { get; set; } = AdvancePlanStatus.Pending;
+    public string Description { get; set; } = string.Empty;
+    public string? IdempotencyKey { get; set; }
+    public Guid RecordedByUserId { get; set; }
+    public Guid? ApprovedByUserId { get; set; }
+    public DateTimeOffset? ApprovedAtUtc { get; set; }
+    public DateTimeOffset CreatedAtUtc { get; set; } = DateTimeOffset.UtcNow;
+    public ICollection<FinancialTransaction> Installments { get; set; } = new List<FinancialTransaction>();
 }
 
 public sealed class PayrollPeriod
@@ -253,6 +282,7 @@ public sealed class PayrollPeriod
     public Guid CompanyId { get; set; }
     public DateOnly StartsOn { get; set; }
     public DateOnly EndsOn { get; set; }
+    public PayCycle PayCycle { get; set; } = PayCycle.All;
     public PayrollStatus Status { get; set; } = PayrollStatus.Draft;
     public Guid CreatedByUserId { get; set; }
     public Guid? ApprovedByManagerUserId { get; set; }

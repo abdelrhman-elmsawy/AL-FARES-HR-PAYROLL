@@ -16,6 +16,8 @@ import FinancePage from "./FinancePage";
 import PayrollPage from "./PayrollPage";
 import EmployeePayslipsPage from "./EmployeePayslipsPage";
 import ReportsPage from "./ReportsPage";
+import AuditLogsPage from "./AuditLogsPage";
+import StaffUsersPanel from "./StaffUsersPanel";
 import LoginPage from "./LoginPage";
 import { apiRequest, Employee, LoginResponse } from "./api";
 import { DailyAttendanceItem, DailyAttendanceResponse } from "./attendanceTypes";
@@ -34,6 +36,7 @@ type Section =
   | "myPayslips"
   | "finance"
   | "reports"
+  | "auditLogs"
   | "settings";
 
 const navigation: { id: Section; label: string; icon: typeof LayoutDashboard; group: string }[] = [
@@ -48,6 +51,7 @@ const navigation: { id: Section; label: string; icon: typeof LayoutDashboard; gr
   { id: "finance", label: "السُلف والمسحوبات", icon: BadgeDollarSign, group: "الحسابات" },
   { id: "myPayslips", label: "قسائم راتبي", icon: FileText, group: "حساباتي" },
   { id: "reports", label: "التقارير", icon: FileBarChart, group: "الإدارة" },
+  { id: "auditLogs", label: "سجل المراجعة", icon: ShieldCheck, group: "الإدارة" },
   { id: "settings", label: "الإعدادات", icon: Settings, group: "الإدارة" }
 ];
 
@@ -63,6 +67,7 @@ const sectionTitles: Record<Section, string> = {
   myPayslips: "قسائم راتبي",
   finance: "السُلف والمسحوبات",
   reports: "التقارير",
+  auditLogs: "سجل المراجعة",
   settings: "إعدادات النظام"
 };
 
@@ -526,6 +531,7 @@ export default function App() {
     if (item.id === "finance") return canViewFinance;
     if (item.id === "payroll") return canViewPayroll;
     if (item.id === "reports") return canViewFinance;
+    if (item.id === "auditLogs") return session?.user.roles.includes("Manager") ?? false;
     if (item.id === "leaves" || item.id === "overtime")
       return canViewStaffOperations || canViewMyPayslips;
     if (item.id === "employeeSchedules") return canViewStaffOperations;
@@ -695,7 +701,11 @@ export default function App() {
             />
           )}
           {active === "employees" && (
-            <EmployeesPage token={session.accessToken} canManage={canManageEmployees} />
+            <EmployeesPage
+              token={session.accessToken}
+              canManage={canManageEmployees}
+              canViewSalaryPolicies={canViewFinance}
+            />
           )}
           {active === "employeeSchedules" && (
             <EmployeeSchedulesPage token={session.accessToken} canManage={canManageEmployees} />
@@ -742,6 +752,7 @@ export default function App() {
             />
           )}
           {active === "reports" && <ReportsPage token={session.accessToken} />}
+          {active === "auditLogs" && canManageEmployees && <AuditLogsPage token={session.accessToken} />}
           {active === "breaks" && (
             <BreaksPage
               token={session.accessToken}
@@ -764,6 +775,7 @@ export default function App() {
           {active === "settings" && (
             <>
               <SchedulesPage token={session.accessToken} canManage={canManageEmployees} />
+              {canManageEmployees && <StaffUsersPanel token={session.accessToken} />}
               <PasswordSettings token={session.accessToken} />
             </>
           )}

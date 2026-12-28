@@ -18,7 +18,8 @@ public static partial class AttendanceEndpoints
         TimeOnly? ScheduledStartLocal,
         TimeOnly? ScheduledEndLocal,
         int OpenBreakCount,
-        int CompletedBreakCount);
+        int CompletedBreakCount,
+        string? Notes = null);
 
     public sealed record DailyAttendanceResponse(DateOnly WorkDate, IReadOnlyList<DailyAttendanceItem> Sessions);
 
@@ -39,6 +40,36 @@ public static partial class AttendanceEndpoints
     public sealed record SharedAttendanceRequest(string? EmployeeCode, string? Pin);
 
     public sealed record StartBreakRequest(BreakType Type, string? Reason);
+
+    public sealed record ManualAttendanceRequest(
+        DateOnly WorkDate,
+        TimeOnly CheckInLocalTime,
+        TimeOnly? CheckOutLocalTime,
+        bool CheckOutNextDay,
+        string? Reason);
+
+    public sealed record CorrectAttendanceSessionRequest(
+        TimeOnly? CheckInLocalTime,
+        TimeOnly? CheckOutLocalTime,
+        bool CheckOutNextDay,
+        bool ClearCheckOut,
+        string? Reason);
+
+    public sealed record CorrectBreakRequest(
+        BreakType? Type,
+        TimeOnly? StartedLocalTime,
+        TimeOnly? EndedLocalTime,
+        bool EndedNextDay,
+        bool CancelBreak,
+        string? Reason);
+
+    public sealed record AttendanceEventHistoryItem(
+        Guid Id,
+        AttendanceEventType EventType,
+        DateTimeOffset OccurredAtUtc,
+        AttendanceSource Source,
+        Guid? RecordedByUserId,
+        string? CorrectionReason);
 
     public sealed record AttendanceResult(
         Guid Id,

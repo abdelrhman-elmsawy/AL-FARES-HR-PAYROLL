@@ -1,11 +1,14 @@
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
-import { ArrowDownLeft, ArrowUpRight, BadgeDollarSign, Check, RefreshCw, RotateCcw, ShieldCheck, Wallet, X } from "lucide-react";
+import { ArrowDownLeft, ArrowUpRight, BadgeDollarSign, CalendarClock, Check, FileSpreadsheet, RefreshCw, RotateCcw, ShieldCheck, Wallet, X } from "lucide-react";
 import { ApiError, apiRequest, Employee } from "./api";
 import { formatCairoDate, getCairoDate } from "./dateUtils";
+import { AdvancePlansPanel } from "./finance/AdvancePlansPanel";
+import { EmployeeLedgerPanel } from "./finance/EmployeeLedgerPanel";
 
 type TransactionType = "advance" | "withdrawal" | "deduction" | "bonus" | "advanceRepayment" | "adjustment" | "reversal";
 type Direction = "addsToEmployeeBalance" | "reducesEmployeeBalance";
 type TransactionStatus = "pending" | "approved" | "rejected" | "reversed";
+type FinanceTab = "ledger" | "installments" | "statement";
 
 type FinancialTransaction = {
   id: string;
@@ -22,6 +25,8 @@ type FinancialTransaction = {
   approvedByUserId: string | null;
   createdAtUtc: string;
   reversesTransactionId: string | null;
+  advancePlanId?: string | null;
+  installmentNumber?: number | null;
 };
 
 type FinancialSummary = {
@@ -32,7 +37,7 @@ type FinancialSummary = {
 };
 
 const TYPE_OPTIONS: { value: Exclude<TransactionType, "reversal">; label: string }[] = [
-  { value: "advance", label: "سُلفة" },
+  { value: "advance", label: "سُلفة (خصم فوري)" },
   { value: "withdrawal", label: "مسحوب" },
   { value: "deduction", label: "خصم" },
   { value: "bonus", label: "مكافأة" },
@@ -79,6 +84,7 @@ export default function FinancePage({
   canCreate: boolean;
   canReview: boolean;
 }) {
+  const [activeTab, setActiveTab] = useState<FinanceTab>("ledger");
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [transactions, setTransactions] = useState<FinancialTransaction[]>([]);
   const [summary, setSummary] = useState<FinancialSummary>({
@@ -95,6 +101,7 @@ export default function FinancePage({
   const [description, setDescription] = useState("");
   const [reversingId, setReversingId] = useState("");
   const [reverseReason, setReverseReason] = useState("");
+  const [reversalDate, setReversalDate] = useState(cairoDate);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [reviewingId, setReviewingId] = useState("");
@@ -195,7 +202,10 @@ export default function FinancePage({
     try {
       await apiRequest("/api/finance/transactions/" + reversingId + "/reverse", token, {
         method: "POST",
-        body: JSON.stringify({ reason: reverseReason.trim() })
+        body: JSON.stringify({
+          reason: reverseReason.trim(),
+          reversalDate: reversalDate || null
+        })
       });
       setReversingId("");
       setReverseReason("");
@@ -215,91 +225,114 @@ export default function FinancePage({
       <div className="finance-ledger-intro">
         <div>
           <p className="eyebrow">الحسابات</p>
-          <h2>دفتر الحركات المالية</h2>
-          <p className="muted">سجل السُلف والمسحوبات والخصومات والمكافآت، مع اعتماد المدير وتتبع العكس.</p>
+          <h2>الشؤون المالية والسُلف</h2>
+          <p className="muted">دفتر الحركات المالية، تقسيط السُلف المجدول، وكشف الحساب التفصيلي لكل عامل.</p>
         </div>
         <button type="button" className="secondary-button" onClick={() => void load()} disabled={loading}>
           <RefreshCw size={15} /> تحديث البيانات
         </button>
       </div>
 
-      <div className="finance-ledger-summary">
-        <article><span className="finance-ledger-icon add"><ArrowUpRight size={18} /></span><div><small>إجمالي الإضافات المعتمدة</small><strong>{money(summary.additions)}</strong></div></article>
-        <article><span className="finance-ledger-icon subtract"><ArrowDownLeft size={18} /></span><div><small>إجمالي الخصومات المعتمدة</small><strong>{money(summary.deductions)}</strong></div></article>
-        <article><span className="finance-ledger-icon net"><Wallet size={18} /></span><div><small>صافي حركة الحساب</small><strong>{money(summary.netMovement)}</strong></div></article>
-        <article><span className="finance-ledger-icon pending"><ShieldCheck size={18} /></span><div><small>حركات معلّقة</small><strong>{summary.pendingCount.toLocaleString("ar-EG")}</strong></div></article>
+      <div className="page-tabs" role="tablist" aria-label="أقسام الشؤون المالية">
+        <button type="button" role="tab" aria-selected={activeTab === "ledger"} className={`tab-button ${activeTab === "ledger" ? "active" : ""}`} onClick={() => setActiveTab("ledger")}>
+          <BadgeDollarSign size={15} /> دفتر الحركات المالية
+        </button>
+        <button type="button" role="tab" aria-selected={activeTab === "installments"} className={`tab-button ${activeTab === "installments" ? "active" : ""}`} onClick={() => setActiveTab("installments")}>
+          <CalendarClock size={15} /> تقسيط السُلف
+        </button>
+        <button type="button" role="tab" aria-selected={activeTab === "statement"} className={`tab-button ${activeTab === "statement" ? "active" : ""}`} onClick={() => setActiveTab("statement")}>
+          <FileSpreadsheet size={15} /> كشف حساب عامل
+        </button>
       </div>
 
-      {error && <div className="inline-error" role="alert">{error}</div>}
-      {notice && <div className="inline-success" role="status">{notice}</div>}
-
-      {canCreate && (
-        <section className="panel finance-create-panel">
-          <div className="schedule-panel-heading">
-            <div><h3>تسجيل حركة مالية</h3><p>الحركة لا تؤثر على إجمالي الحساب إلا بعد اعتماد المدير.</p></div>
+      {activeTab === "installments" ? (
+        <AdvancePlansPanel token={token} employees={employees} canCreate={canCreate} canReview={canReview} />
+      ) : activeTab === "statement" ? (
+        <EmployeeLedgerPanel token={token} employees={employees} />
+      ) : (
+        <>
+          <div className="finance-ledger-summary">
+            <article><span className="finance-ledger-icon add"><ArrowUpRight size={18} /></span><div><small>إجمالي الإضافات المعتمدة</small><strong>{money(summary.additions)}</strong></div></article>
+            <article><span className="finance-ledger-icon subtract"><ArrowDownLeft size={18} /></span><div><small>إجمالي الخصومات المعتمدة</small><strong>{money(summary.deductions)}</strong></div></article>
+            <article><span className="finance-ledger-icon net"><Wallet size={18} /></span><div><small>صافي حركة الحساب</small><strong>{money(summary.netMovement)}</strong></div></article>
+            <article><span className="finance-ledger-icon pending"><ShieldCheck size={18} /></span><div><small>حركات معلّقة</small><strong>{summary.pendingCount.toLocaleString("ar-EG")}</strong></div></article>
           </div>
-          <form className="finance-create-form" onSubmit={createTransaction}>
-            <div className="form-field"><label>العامل *</label><select value={employeeId} onChange={event => setEmployeeId(event.target.value)} required disabled={employees.length === 0}>
-              {employees.length === 0 && <option value="">لا يوجد عامل مسجل</option>}
-              {employees.map(employee => <option key={employee.id} value={employee.id}>{employee.fullName} — {employee.employeeCode}</option>)}
-            </select></div>
-            <div className="form-field"><label>نوع الحركة *</label><select value={type} onChange={event => setType(event.target.value as typeof type)}>
-              {TYPE_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
-            </select></div>
-            <div className="form-field"><label>القيمة بالجنيه *</label><input type="number" min="0.01" max="100000000" step="0.01" value={amount} onChange={event => setAmount(event.target.value)} required placeholder="0.00" /></div>
-            <div className="form-field"><label>تاريخ الحركة *</label><input type="date" value={transactionDate} onChange={event => setTransactionDate(event.target.value)} required /></div>
-            {type === "adjustment" && <div className="form-field"><label>اتجاه التسوية *</label><select value={direction} onChange={event => setDirection(event.target.value as Direction)}>
-              <option value="addsToEmployeeBalance">إضافة لمستحق العامل</option>
-              <option value="reducesEmployeeBalance">خصم من مستحق العامل</option>
-            </select></div>}
-            <div className="form-field finance-description-field"><label>البيان / السبب *</label><input value={description} onChange={event => setDescription(event.target.value)} maxLength={1000} required placeholder="اكتب سبب الحركة أو رقم المستند..." /></div>
-            <div className="finance-submit-row"><span>السُلف والمسحوبات والخصومات تقلل المستحق، والمكافآت تزيده.</span><button type="submit" className="primary-button" disabled={saving || employees.length === 0}>{saving ? "جارٍ الحفظ..." : "تسجيل الحركة"}</button></div>
-          </form>
-        </section>
+
+          {error && <div className="inline-error" role="alert">{error}</div>}
+          {notice && <div className="inline-success" role="status">{notice}</div>}
+
+          {canCreate && (
+            <section className="panel finance-create-panel">
+              <div className="schedule-panel-heading">
+                <div><h3>تسجيل حركة مالية</h3><p>الحركة لا تؤثر على إجمالي الحساب إلا بعد اعتماد المدير. لتقسيط سُلفة كبيرة استخدم تبويب «تقسيط السُلف».</p></div>
+              </div>
+              <form className="finance-create-form" onSubmit={createTransaction}>
+                <div className="form-field"><label>العامل *</label><select value={employeeId} onChange={event => setEmployeeId(event.target.value)} required disabled={employees.length === 0}>
+                  {employees.length === 0 && <option value="">لا يوجد عامل مسجل</option>}
+                  {employees.map(employee => <option key={employee.id} value={employee.id}>{employee.fullName} — {employee.employeeCode}</option>)}
+                </select></div>
+                <div className="form-field"><label>نوع الحركة *</label><select value={type} onChange={event => setType(event.target.value as typeof type)}>
+                  {TYPE_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+                </select></div>
+                <div className="form-field"><label>القيمة بالجنيه *</label><input type="number" min="0.01" max="100000000" step="0.01" value={amount} onChange={event => setAmount(event.target.value)} required placeholder="0.00" /></div>
+                <div className="form-field"><label>تاريخ الحركة *</label><input type="date" value={transactionDate} onChange={event => setTransactionDate(event.target.value)} required /></div>
+                {type === "adjustment" && <div className="form-field"><label>اتجاه التسوية *</label><select value={direction} onChange={event => setDirection(event.target.value as Direction)}>
+                  <option value="addsToEmployeeBalance">إضافة لمستحق العامل</option>
+                  <option value="reducesEmployeeBalance">خصم من مستحق العامل</option>
+                </select></div>}
+                <div className="form-field finance-description-field"><label>البيان / السبب *</label><input value={description} onChange={event => setDescription(event.target.value)} maxLength={1000} required placeholder="اكتب سبب الحركة أو رقم المستند..." /></div>
+                <div className="finance-submit-row"><span>السُلف والمسحوبات والخصومات تقلل المستحق، والمكافآت تزيده.</span><button type="submit" className="primary-button" disabled={saving || employees.length === 0}>{saving ? "جارٍ الحفظ..." : "تسجيل الحركة"}</button></div>
+              </form>
+            </section>
+          )}
+
+          <section className="panel finance-ledger-panel">
+            <div className="finance-ledger-toolbar">
+              <div><h3>سجل الحركات</h3><p>{transactions.length.toLocaleString("ar-EG")} حركة · {pendingCount.toLocaleString("ar-EG")} معلّقة ضمن النتائج</p></div>
+              <div className="finance-filters">
+                <select aria-label="تصفية حسب العامل" value={employeeFilter} onChange={event => setEmployeeFilter(event.target.value)}>
+                  <option value="">كل العاملين</option>
+                  {employees.map(employee => <option key={employee.id} value={employee.id}>{employee.fullName}</option>)}
+                </select>
+                <label>من <input type="date" value={from} onChange={event => setFrom(event.target.value)} /></label>
+                <label>إلى <input type="date" value={to} min={from || undefined} onChange={event => setTo(event.target.value)} /></label>
+              </div>
+            </div>
+
+            {loading ? <div className="table-message">جارٍ تحميل دفتر الحركات...</div> : transactions.length === 0 ? (
+              <div className="schedule-empty"><BadgeDollarSign size={24} /><strong>لا توجد حركات مالية في هذه الفترة</strong><p>سجّل أول حركة للعاملين وستظهر هنا.</p></div>
+            ) : (
+              <div className="table-wrap">
+                <table className="leave-table finance-ledger-table">
+                  <thead><tr><th>العامل</th><th>النوع</th><th>التاريخ</th><th>القيمة</th><th>الاتجاه</th><th>البيان</th><th>الحالة</th>{canReview && <th>الإجراء</th>}</tr></thead>
+                  <tbody>{transactions.map(item => (
+                    <tr key={item.id}>
+                      <td><div className="leave-employee"><strong>{item.employeeName}</strong><small>{item.employeeCode}</small></div></td>
+                      <td>
+                        {typeLabel(item.type)}
+                        {item.installmentNumber ? <span className="cycle-badge" style={{ marginRight: 6 }}>قسط #{item.installmentNumber}</span> : null}
+                      </td>
+                      <td>{formatDate(item.transactionDateUtc)}</td>
+                      <td className="finance-amount">{money(item.amount)}</td>
+                      <td><span className={"finance-direction " + (item.direction === "addsToEmployeeBalance" ? "add" : "subtract")}>{item.direction === "addsToEmployeeBalance" ? "إضافة" : "خصم"}</span></td>
+                      <td className="finance-description-cell">{item.description}</td>
+                      <td><span className={"leave-status " + (item.status === "reversed" ? "cancelled" : item.status)}>{statusLabel(item.status)}</span></td>
+                      {canReview && <td className="finance-action-cell">
+                        {item.status === "pending" ? <div className="leave-review-actions">
+                          <button type="button" className="leave-approve" disabled={reviewingId === item.id} onClick={() => void review(item.id, "approved")}><Check size={14} /> اعتماد</button>
+                          <button type="button" className="leave-reject" disabled={reviewingId === item.id} onClick={() => void review(item.id, "rejected")}><X size={14} /> رفض</button>
+                        </div> : item.status === "approved" && item.type !== "reversal" ? (
+                          <button type="button" className="finance-reverse-button" onClick={() => { setReversingId(item.id); setReverseReason(""); setReversalDate(cairoDate()); }}><RotateCcw size={14} /> عكس الحركة</button>
+                        ) : <span className="muted-action">—</span>}
+                      </td>}
+                    </tr>
+                  ))}</tbody>
+                </table>
+              </div>
+            )}
+          </section>
+        </>
       )}
-
-      <section className="panel finance-ledger-panel">
-        <div className="finance-ledger-toolbar">
-          <div><h3>سجل الحركات</h3><p>{transactions.length.toLocaleString("ar-EG")} حركة · {pendingCount.toLocaleString("ar-EG")} معلّقة ضمن النتائج</p></div>
-          <div className="finance-filters">
-            <select aria-label="تصفية حسب العامل" value={employeeFilter} onChange={event => setEmployeeFilter(event.target.value)}>
-              <option value="">كل العاملين</option>
-              {employees.map(employee => <option key={employee.id} value={employee.id}>{employee.fullName}</option>)}
-            </select>
-            <label>من <input type="date" value={from} onChange={event => setFrom(event.target.value)} /></label>
-            <label>إلى <input type="date" value={to} min={from || undefined} onChange={event => setTo(event.target.value)} /></label>
-          </div>
-        </div>
-
-        {loading ? <div className="table-message">جارٍ تحميل دفتر الحركات...</div> : transactions.length === 0 ? (
-          <div className="schedule-empty"><BadgeDollarSign size={24} /><strong>لا توجد حركات مالية في هذه الفترة</strong><p>سجّل أول حركة للعاملين وستظهر هنا.</p></div>
-        ) : (
-          <div className="table-wrap">
-            <table className="leave-table finance-ledger-table">
-              <thead><tr><th>العامل</th><th>النوع</th><th>التاريخ</th><th>القيمة</th><th>الاتجاه</th><th>البيان</th><th>الحالة</th>{canReview && <th>الإجراء</th>}</tr></thead>
-              <tbody>{transactions.map(item => (
-                <tr key={item.id}>
-                  <td><div className="leave-employee"><strong>{item.employeeName}</strong><small>{item.employeeCode}</small></div></td>
-                  <td>{typeLabel(item.type)}</td>
-                  <td>{formatDate(item.transactionDateUtc)}</td>
-                  <td className="finance-amount">{money(item.amount)}</td>
-                  <td><span className={"finance-direction " + (item.direction === "addsToEmployeeBalance" ? "add" : "subtract")}>{item.direction === "addsToEmployeeBalance" ? "إضافة" : "خصم"}</span></td>
-                  <td className="finance-description-cell">{item.description}</td>
-                  <td><span className={"leave-status " + (item.status === "reversed" ? "cancelled" : item.status)}>{statusLabel(item.status)}</span></td>
-                  {canReview && <td className="finance-action-cell">
-                    {item.status === "pending" ? <div className="leave-review-actions">
-                      <button type="button" className="leave-approve" disabled={reviewingId === item.id} onClick={() => void review(item.id, "approved")}><Check size={14} /> اعتماد</button>
-                      <button type="button" className="leave-reject" disabled={reviewingId === item.id} onClick={() => void review(item.id, "rejected")}><X size={14} /> رفض</button>
-                    </div> : item.status === "approved" && item.type !== "reversal" ? (
-                      <button type="button" className="finance-reverse-button" onClick={() => { setReversingId(item.id); setReverseReason(""); }}><RotateCcw size={14} /> عكس الحركة</button>
-                    ) : <span className="muted-action">—</span>}
-                  </td>}
-                </tr>
-              ))}</tbody>
-            </table>
-          </div>
-        )}
-      </section>
 
       {reversingId && (
         <div className="modal-backdrop" role="presentation">
@@ -308,8 +341,12 @@ export default function FinancePage({
               <button type="button" className="icon-button" onClick={() => setReversingId("")} aria-label="إغلاق"><X size={18} /></button>
             </div>
             <form className="employee-form" onSubmit={reverse}>
+              <div className="form-field">
+                <label htmlFor="reversal-date">تاريخ القيد العكسي *</label>
+                <input id="reversal-date" type="date" value={reversalDate} onChange={event => setReversalDate(event.target.value)} required />
+              </div>
               <div className="form-field"><label>سبب العكس *</label><input value={reverseReason} onChange={event => setReverseReason(event.target.value)} maxLength={1000} required placeholder="سبب واضح للعكس ورقم المستند إن وجد..." /></div>
-              <p className="finance-reversal-warning">سيتم تسجيل حركة عكسية جديدة والاحتفاظ بالحركة الأصلية وسجل المراجعة.</p>
+              <p className="finance-reversal-warning">سيتم تسجيل حركة عكسية جديدة في التاريخ المحدد (ضمن فترة مفتوحة) والاحتفاظ بالحركة الأصلية وسجل المراجعة.</p>
               <div className="modal-actions">
                 <button type="button" className="secondary-button" onClick={() => setReversingId("")} disabled={saving}>إلغاء</button>
                 <button type="submit" className="primary-button" disabled={saving}>{saving ? "جارٍ التنفيذ..." : "تأكيد عكس الحركة"}</button>

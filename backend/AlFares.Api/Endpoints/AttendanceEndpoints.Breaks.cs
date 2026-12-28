@@ -1,7 +1,9 @@
 using System.Data;
 using System.Security.Claims;
+using System.Text.Json;
 using AlFares.Api.Data;
 using AlFares.Api.Domain;
+using AlFares.Api.Services;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 
@@ -235,6 +237,170 @@ public static partial class AttendanceEndpoints
             return Results.Ok(ToBreakResponse(breakRecord));
         })
         .WithName("EndAttendanceBreak");
+
+        attendance.MapPatch("/{sessionId:guid}/breaks/{breakId:guid}", async (
+            Guid sessionId,
+            Guid breakId,
+            CorrectBreakRequest request,
+            ClaimsPrincipal principal,
+            AlFaresDbContext db,
+            CancellationToken cancellationToken) =>
+        {
+            if (!TryGetCompanyId(principal, out var companyId)
+                || !TryGetActorId(principal, out var actorId))
+                return Results.Unauthorized();
+
+            var reason = request.Reason?.Trim();
+            if (string.IsNullOrWhiteSpace(reason) || reason.Length > 500)
+                return Results.ValidationProblem(new Dictionary<string, string[]>
+                {
+                    ["reason"] = ["سبب تصحيح فترة الخروج مطلوب ولا يزيد عن 500 حرف."]
+                });
+
+            if (request.Type.HasValue && !Enum.IsDefined(request.Type.Value))
+                return Results.ValidationProblem(new Dictionary<string, string[]>
+                {
+                    ["type"] = ["نوع الاستراحة غير صحيح."]
+                });
+
+            await using var transaction = await db.Database.BeginTransactionAsync(
+                IsolationLevel.Serializable, cancellationToken);
+
+            var breakRecord = await db.BreakRecords
+                .Include(item => item.AttendanceSession)
+                    .ThenInclude(session => session.Employee)
+                        .ThenInclude(employee => employee.Company)
+                .FirstOrDefaultAsync(item =>
+                    item.Id == breakId
+                    && item.AttendanceSessionId == sessionId
+                    && item.AttendanceSession.Employee.CompanyId == companyId,
+                    cancellationToken);
+
+            if (breakRecord is null)
+                return Results.NotFound();
+
+            var session = breakRecord.AttendanceSession;
+            if (await PeriodLockService.IsEmployeeDateLockedAsync(db, companyId, session.EmployeeId, session.WorkDate, cancellationToken))
+                return Results.Conflict(new { message = "لا يمكن تعديل فترة خروج داخل فترة رواتب معتمدة أو مدفوعة." });
+
+            TimeZoneInfo timeZone;
+            try
+            {
+                timeZone = TimeZoneInfo.FindSystemTimeZoneById(session.Employee.Company.TimeZoneId);
+            }
+            catch (TimeZoneNotFoundException)
+            {
+                return Results.Problem(title: "Company timezone is not configured", statusCode: 500);
+            }
+
+            var beforeSnapshot = new
+            {
+                breakRecord.Type,
+                breakRecord.Status,
+                breakRecord.StartedAtUtc,
+                breakRecord.EndedAtUtc,
+                breakRecord.IsPaid,
+                breakRecord.Reason
+            };
+
+            if (request.CancelBreak)
+            {
+                breakRecord.Status = BreakStatus.Cancelled;
+                breakRecord.Reason = reason;
+            }
+            else
+            {
+                DateTimeOffset newStart = breakRecord.StartedAtUtc;
+                DateTimeOffset? newEnd = breakRecord.EndedAtUtc;
+
+                try
+                {
+                    if (request.StartedLocalTime is { } startLocal)
+                        newStart = PeriodLockService.ConvertLocalDateTimeToUtc(session.WorkDate, startLocal, timeZone);
+
+                    if (request.EndedLocalTime is { } endLocal)
+                    {
+                        var endDate = request.EndedNextDay ? session.WorkDate.AddDays(1) : session.WorkDate;
+                        newEnd = PeriodLockService.ConvertLocalDateTimeToUtc(endDate, endLocal, timeZone);
+                    }
+                }
+                catch (InvalidOperationException ex)
+                {
+                    return Results.ValidationProblem(new Dictionary<string, string[]>
+                    {
+                        ["time"] = [ex.Message]
+                    });
+                }
+
+                if (newEnd.HasValue && newEnd.Value < newStart)
+                    return Results.ValidationProblem(new Dictionary<string, string[]>
+                    {
+                        ["endedLocalTime"] = ["وقت العودة لا يمكن أن يسبق وقت الخروج."]
+                    });
+
+                if (request.Type is { } newType && newType != breakRecord.Type)
+                {
+                    var policy = await db.EmployeeSalaryRules.AsNoTracking()
+                        .Where(item => item.EmployeeId == session.EmployeeId
+                            && item.EffectiveFrom <= session.WorkDate
+                            && (item.EffectiveTo == null || item.EffectiveTo >= session.WorkDate))
+                        .OrderByDescending(item => item.EffectiveFrom)
+                        .FirstOrDefaultAsync(cancellationToken);
+
+                    breakRecord.Type = newType;
+                    breakRecord.IsPaid = newType switch
+                    {
+                        BreakType.Lunch => policy?.LunchIsPaid ?? false,
+                        BreakType.PersonalPermission => policy?.PersonalPermissionIsPaid ?? false,
+                        BreakType.OfficialMission => true,
+                        _ => false
+                    };
+                }
+
+                breakRecord.StartedAtUtc = newStart;
+                breakRecord.EndedAtUtc = newEnd;
+                if (newEnd.HasValue)
+                    breakRecord.Status = BreakStatus.Corrected;
+                breakRecord.Reason = reason;
+            }
+
+            db.AuditLogs.Add(new AuditLog
+            {
+                Id = Guid.NewGuid(),
+                ActorUserId = actorId,
+                EntityName = "BreakRecord",
+                EntityId = breakRecord.Id.ToString(),
+                Action = request.CancelBreak ? "Cancelled" : "Corrected",
+                Reason = reason,
+                BeforeJson = JsonSerializer.Serialize(beforeSnapshot),
+                AfterJson = JsonSerializer.Serialize(new
+                {
+                    breakRecord.Type,
+                    breakRecord.Status,
+                    breakRecord.StartedAtUtc,
+                    breakRecord.EndedAtUtc,
+                    breakRecord.IsPaid,
+                    breakRecord.Reason
+                })
+            });
+
+            try
+            {
+                await db.SaveChangesAsync(cancellationToken);
+                await transaction.CommitAsync(cancellationToken);
+            }
+            catch (Exception exception) when (
+                PostgresErrorHelper.HasError(exception, "40001")
+                || PostgresErrorHelper.HasError(exception, PostgresErrorCodes.UniqueViolation))
+            {
+                await PostgresErrorHelper.SafeRollbackAsync(transaction);
+                return Results.Conflict(new { message = "تم تعديل الاستراحة بالتزامن؛ حدّث السجل وحاول مرة أخرى." });
+            }
+
+            return Results.Ok(ToBreakResponse(breakRecord));
+        })
+        .RequireAuthorization(policy => policy.RequireRole(AppRoles.Manager, AppRoles.Supervisor))
+        .WithName("CorrectAttendanceBreak");
     }
 
     private static BreakResponse ToBreakResponse(BreakRecord record) =>

@@ -3,6 +3,7 @@ using System.Security.Claims;
 using System.Text.Json;
 using AlFares.Api.Data;
 using AlFares.Api.Domain;
+using AlFares.Api.Services;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 
@@ -77,7 +78,8 @@ public static partial class AttendanceEndpoints
                     item.ScheduledStartLocal,
                     item.ScheduledEndLocal,
                     item.Breaks.Count(breakRecord => breakRecord.Status == BreakStatus.Open),
-                    item.Breaks.Count(breakRecord => breakRecord.Status == BreakStatus.Completed)))
+                    item.Breaks.Count(breakRecord => breakRecord.Status == BreakStatus.Completed || breakRecord.Status == BreakStatus.Corrected),
+                    item.Notes))
                 .ToListAsync(cancellationToken);
 
             // The domain permits multiple work sessions per employee/day. The daily
@@ -108,7 +110,8 @@ public static partial class AttendanceEndpoints
                         null,
                         null,
                         0,
-                        0))
+                        0,
+                        null))
                 .ToList();
 
             return Results.Ok(new DailyAttendanceResponse(targetDate, rows));
@@ -196,7 +199,8 @@ public static partial class AttendanceEndpoints
                     item.ScheduledStartLocal,
                     item.ScheduledEndLocal,
                     item.Breaks.Count(breakRecord => breakRecord.Status == BreakStatus.Open),
-                    item.Breaks.Count(breakRecord => breakRecord.Status == BreakStatus.Completed)))
+                    item.Breaks.Count(breakRecord => breakRecord.Status == BreakStatus.Completed || breakRecord.Status == BreakStatus.Corrected),
+                    item.Notes))
                 .FirstOrDefaultAsync(cancellationToken);
 
             return session is null ? Results.NoContent() : Results.Ok(session);
@@ -275,6 +279,520 @@ public static partial class AttendanceEndpoints
         })
         .RequireAuthorization(policy => policy.RequireRole(AppRoles.Manager, AppRoles.Supervisor))
         .WithName("StaffCheckOut");
+
+        attendance.MapGet("/{sessionId:guid}/events", async (
+            Guid sessionId,
+            ClaimsPrincipal principal,
+            AlFaresDbContext db,
+            CancellationToken cancellationToken) =>
+        {
+            if (!TryGetCompanyId(principal, out var companyId))
+                return Results.Unauthorized();
+
+            var exists = await db.AttendanceSessions.AsNoTracking()
+                .AnyAsync(item => item.Id == sessionId && item.Employee.CompanyId == companyId, cancellationToken);
+            if (!exists)
+                return Results.NotFound();
+
+            var events = await db.AttendanceEvents.AsNoTracking()
+                .Where(item => item.AttendanceSessionId == sessionId)
+                .OrderBy(item => item.OccurredAtUtc)
+                .Select(item => new AttendanceEventHistoryItem(
+                    item.Id,
+                    item.EventType,
+                    item.OccurredAtUtc,
+                    item.Source,
+                    item.RecordedByUserId,
+                    item.CorrectionReason))
+                .ToListAsync(cancellationToken);
+
+            return Results.Ok(events);
+        })
+        .RequireAuthorization(policy => policy.RequireRole(AppRoles.Manager, AppRoles.Accountant, AppRoles.Supervisor))
+        .WithName("GetAttendanceSessionEvents");
+
+        attendance.MapPost("/employees/{employeeId:guid}/manual", async (
+            Guid employeeId,
+            ManualAttendanceRequest request,
+            ClaimsPrincipal principal,
+            AlFaresDbContext db,
+            CancellationToken cancellationToken) =>
+        {
+            if (!TryGetCompanyId(principal, out var companyId)
+                || !TryGetActorId(principal, out var actorId))
+                return Results.Unauthorized();
+
+            var reason = request.Reason?.Trim();
+            if (string.IsNullOrWhiteSpace(reason) || reason.Length > 500)
+                return Results.ValidationProblem(new Dictionary<string, string[]>
+                {
+                    ["reason"] = ["سبب التسجيل اليدوي مطلوب ولا يزيد عن 500 حرف."]
+                });
+
+            if (request.WorkDate == default)
+                return Results.ValidationProblem(new Dictionary<string, string[]>
+                {
+                    ["workDate"] = ["تاريخ يوم العمل مطلوب."]
+                });
+
+            var source = principal.IsInRole(AppRoles.Manager)
+                ? AttendanceSource.Administrator
+                : AttendanceSource.Supervisor;
+
+            await using var transaction = await db.Database.BeginTransactionAsync(
+                IsolationLevel.Serializable, cancellationToken);
+
+            var employee = await db.Employees
+                .Include(item => item.Company)
+                .FirstOrDefaultAsync(item =>
+                    item.Id == employeeId
+                    && item.CompanyId == companyId
+                    && item.Status == EmploymentStatus.Active,
+                    cancellationToken);
+            if (employee is null)
+                return Results.NotFound(new { message = "العامل غير موجود أو غير نشط." });
+
+            TimeZoneInfo timeZone;
+            try
+            {
+                timeZone = TimeZoneInfo.FindSystemTimeZoneById(employee.Company.TimeZoneId);
+            }
+            catch (TimeZoneNotFoundException)
+            {
+                return Results.Problem(title: "Company timezone is not configured", statusCode: 500);
+            }
+
+            var cairoToday = PeriodLockService.ToLocalDate(DateTimeOffset.UtcNow, timeZone);
+            if (request.WorkDate > cairoToday)
+                return Results.ValidationProblem(new Dictionary<string, string[]>
+                {
+                    ["workDate"] = ["لا يمكن تسجيل حضور ليوم مستقبلي."]
+                });
+
+            if (await PeriodLockService.IsEmployeeDateLockedAsync(db, companyId, employeeId, request.WorkDate, cancellationToken))
+                return Results.Conflict(new { message = "لا يمكن تسجيل حضور في تاريخ يتبع فترة رواتب معتمدة أو مدفوعة." });
+
+            DateTimeOffset checkInUtc;
+            DateTimeOffset? checkOutUtc = null;
+            try
+            {
+                checkInUtc = PeriodLockService.ConvertLocalDateTimeToUtc(request.WorkDate, request.CheckInLocalTime, timeZone);
+                if (request.CheckOutLocalTime is { } checkOutLocal)
+                {
+                    var checkOutDate = request.CheckOutNextDay ? request.WorkDate.AddDays(1) : request.WorkDate;
+                    checkOutUtc = PeriodLockService.ConvertLocalDateTimeToUtc(checkOutDate, checkOutLocal, timeZone);
+                }
+            }
+            catch (InvalidOperationException ex)
+            {
+                return Results.ValidationProblem(new Dictionary<string, string[]>
+                {
+                    ["time"] = [ex.Message]
+                });
+            }
+
+            if (checkOutUtc.HasValue)
+            {
+                if (checkOutUtc.Value < checkInUtc)
+                    return Results.ValidationProblem(new Dictionary<string, string[]>
+                    {
+                        ["checkOutLocalTime"] = ["وقت الانصراف لا يمكن أن يسبق وقت الحضور. فعّل خيار «اليوم التالي» للوردية الليلية."]
+                    });
+
+                if ((checkOutUtc.Value - checkInUtc) > TimeSpan.FromHours(24))
+                    return Results.ValidationProblem(new Dictionary<string, string[]>
+                    {
+                        ["checkOutLocalTime"] = ["مدة جلسة الحضور الواحدة لا يمكن أن تتجاوز 24 ساعة."]
+                    });
+            }
+            else
+            {
+                var hasOpenSession = await db.AttendanceSessions.AnyAsync(
+                    item => item.EmployeeId == employeeId && item.CheckOutUtc == null,
+                    cancellationToken);
+                if (hasOpenSession)
+                    return Results.Conflict(new { message = "يوجد سجل حضور مفتوح للعامل بالفعل. أغلقه أو حدّد وقت انصراف للسجل اليدوي." });
+            }
+
+            var schedule = await GetScheduleForDateAsync(db, employeeId, companyId, request.WorkDate, cancellationToken);
+            var status = await ComputeAttendanceStatusAsync(
+                db, employeeId, request.WorkDate, schedule?.IsRestDay == true, schedule?.StartTime, checkInUtc, timeZone, cancellationToken);
+
+            var session = new AttendanceSession
+            {
+                Id = Guid.NewGuid(),
+                EmployeeId = employeeId,
+                Employee = employee,
+                WorkDate = request.WorkDate,
+                ShiftCode = schedule?.ShiftCode,
+                WorkShiftId = schedule?.WorkShiftId,
+                ScheduledStartLocal = schedule?.StartTime,
+                ScheduledEndLocal = schedule?.EndTime,
+                ExpectedPaidHours = schedule?.ExpectedPaidHours,
+                IsOvernightShift = schedule?.IsOvernight ?? request.CheckOutNextDay,
+                Status = status,
+                CheckInUtc = checkInUtc,
+                CheckOutUtc = checkOutUtc,
+                CheckInSource = source,
+                CheckOutSource = checkOutUtc.HasValue ? source : null,
+                CheckInRecordedByUserId = actorId,
+                CheckOutRecordedByUserId = checkOutUtc.HasValue ? actorId : null,
+                Notes = reason
+            };
+
+            session.Events.Add(new AttendanceEvent
+            {
+                Id = Guid.NewGuid(),
+                AttendanceSessionId = session.Id,
+                AttendanceSession = session,
+                EventType = AttendanceEventType.CheckIn,
+                OccurredAtUtc = checkInUtc,
+                Source = source,
+                RecordedByUserId = actorId,
+                CorrectionReason = reason
+            });
+
+            if (checkOutUtc.HasValue)
+            {
+                session.Events.Add(new AttendanceEvent
+                {
+                    Id = Guid.NewGuid(),
+                    AttendanceSessionId = session.Id,
+                    AttendanceSession = session,
+                    EventType = AttendanceEventType.CheckOut,
+                    OccurredAtUtc = checkOutUtc.Value,
+                    Source = source,
+                    RecordedByUserId = actorId,
+                    CorrectionReason = reason
+                });
+            }
+
+            db.AttendanceSessions.Add(session);
+            db.AuditLogs.Add(new AuditLog
+            {
+                Id = Guid.NewGuid(),
+                ActorUserId = actorId,
+                EntityName = "AttendanceSession",
+                EntityId = session.Id.ToString(),
+                Action = "ManualRecorded",
+                Reason = reason,
+                AfterJson = JsonSerializer.Serialize(new
+                {
+                    employeeId,
+                    session.WorkDate,
+                    session.CheckInUtc,
+                    session.CheckOutUtc,
+                    session.Status,
+                    source
+                })
+            });
+
+            try
+            {
+                await db.SaveChangesAsync(cancellationToken);
+                await transaction.CommitAsync(cancellationToken);
+            }
+            catch (Exception exception) when (
+                PostgresErrorHelper.HasError(exception, PostgresErrorCodes.UniqueViolation)
+                || PostgresErrorHelper.HasError(exception, "40001"))
+            {
+                await PostgresErrorHelper.SafeRollbackAsync(transaction);
+                return Results.Conflict(new { message = "تعارض متزامن مع جلسة حضور مفتوحة للعامل؛ حدّث السجل وحاول مرة أخرى." });
+            }
+
+            return Results.Created(
+                $"/api/attendance/{session.Id}",
+                new AttendanceResult(
+                    session.Id,
+                    employee.Id,
+                    employee.FullName,
+                    session.WorkDate,
+                    session.CheckInUtc,
+                    session.CheckOutUtc,
+                    session.Status,
+                    session.CheckInSource,
+                    session.CheckOutSource,
+                    session.ScheduledStartLocal,
+                    session.ScheduledEndLocal));
+        })
+        .RequireAuthorization(policy => policy.RequireRole(AppRoles.Manager, AppRoles.Supervisor))
+        .WithName("RecordManualAttendance");
+
+        attendance.MapPatch("/{sessionId:guid}", async (
+            Guid sessionId,
+            CorrectAttendanceSessionRequest request,
+            ClaimsPrincipal principal,
+            AlFaresDbContext db,
+            CancellationToken cancellationToken) =>
+        {
+            if (!TryGetCompanyId(principal, out var companyId)
+                || !TryGetActorId(principal, out var actorId))
+                return Results.Unauthorized();
+
+            var reason = request.Reason?.Trim();
+            if (string.IsNullOrWhiteSpace(reason) || reason.Length > 500)
+                return Results.ValidationProblem(new Dictionary<string, string[]>
+                {
+                    ["reason"] = ["سبب تعديل وقت الحضور/الانصراف مطلوب ولا يزيد عن 500 حرف."]
+                });
+
+            if (request.CheckInLocalTime is null && request.CheckOutLocalTime is null && !request.ClearCheckOut)
+                return Results.ValidationProblem(new Dictionary<string, string[]>
+                {
+                    ["time"] = ["حدّد وقت الحضور أو وقت الانصراف المراد تعديله."]
+                });
+
+            if (request.ClearCheckOut && request.CheckOutLocalTime is not null)
+                return Results.ValidationProblem(new Dictionary<string, string[]>
+                {
+                    ["checkOutLocalTime"] = ["لا يمكن مسح وقت الانصراف وتحديده في نفس الطلب."]
+                });
+
+            var source = principal.IsInRole(AppRoles.Manager)
+                ? AttendanceSource.Administrator
+                : AttendanceSource.Supervisor;
+
+            await using var transaction = await db.Database.BeginTransactionAsync(
+                IsolationLevel.Serializable, cancellationToken);
+
+            var session = await db.AttendanceSessions
+                .Include(item => item.Employee)
+                    .ThenInclude(employee => employee.Company)
+                .Include(item => item.Breaks)
+                .FirstOrDefaultAsync(item =>
+                    item.Id == sessionId && item.Employee.CompanyId == companyId,
+                    cancellationToken);
+
+            if (session is null)
+                return Results.NotFound();
+
+            if (await PeriodLockService.IsEmployeeDateLockedAsync(db, companyId, session.EmployeeId, session.WorkDate, cancellationToken))
+                return Results.Conflict(new { message = "لا يمكن تعديل سجل حضور داخل فترة رواتب معتمدة أو مدفوعة." });
+
+            TimeZoneInfo timeZone;
+            try
+            {
+                timeZone = TimeZoneInfo.FindSystemTimeZoneById(session.Employee.Company.TimeZoneId);
+            }
+            catch (TimeZoneNotFoundException)
+            {
+                return Results.Problem(title: "Company timezone is not configured", statusCode: 500);
+            }
+
+            var beforeSnapshot = new
+            {
+                session.WorkDate,
+                session.CheckInUtc,
+                session.CheckOutUtc,
+                session.Status,
+                session.Notes
+            };
+
+            DateTimeOffset? newCheckInUtc = session.CheckInUtc;
+            DateTimeOffset? newCheckOutUtc = session.CheckOutUtc;
+
+            try
+            {
+                if (request.CheckInLocalTime is { } checkInLocal)
+                    newCheckInUtc = PeriodLockService.ConvertLocalDateTimeToUtc(session.WorkDate, checkInLocal, timeZone);
+
+                if (request.ClearCheckOut)
+                    newCheckOutUtc = null;
+                else if (request.CheckOutLocalTime is { } checkOutLocal)
+                {
+                    var checkOutDate = request.CheckOutNextDay ? session.WorkDate.AddDays(1) : session.WorkDate;
+                    newCheckOutUtc = PeriodLockService.ConvertLocalDateTimeToUtc(checkOutDate, checkOutLocal, timeZone);
+                }
+            }
+            catch (InvalidOperationException ex)
+            {
+                return Results.ValidationProblem(new Dictionary<string, string[]>
+                {
+                    ["time"] = [ex.Message]
+                });
+            }
+
+            if (newCheckInUtc is null)
+                return Results.ValidationProblem(new Dictionary<string, string[]>
+                {
+                    ["checkInLocalTime"] = ["وقت الحضور مطلوب."]
+                });
+
+            if (newCheckOutUtc.HasValue)
+            {
+                if (newCheckOutUtc.Value < newCheckInUtc.Value)
+                    return Results.ValidationProblem(new Dictionary<string, string[]>
+                    {
+                        ["checkOutLocalTime"] = ["وقت الانصراف لا يمكن أن يسبق وقت الحضور. فعّل خيار «اليوم التالي» للوردية الليلية."]
+                    });
+
+                if ((newCheckOutUtc.Value - newCheckInUtc.Value) > TimeSpan.FromHours(24))
+                    return Results.ValidationProblem(new Dictionary<string, string[]>
+                    {
+                        ["checkOutLocalTime"] = ["مدة جلسة الحضور الواحدة لا يمكن أن تتجاوز 24 ساعة."]
+                    });
+
+                if (session.Breaks.Any(b => b.Status == BreakStatus.Open))
+                    return Results.Conflict(new { message = "توجد فترة خروج مفتوحة في هذه الجلسة؛ أنهِها أو صحّحها من شاشة الغداء والاستئذان قبل إغلاق الانصراف." });
+            }
+            else
+            {
+                var otherOpenExists = await db.AttendanceSessions.AnyAsync(
+                    item => item.EmployeeId == session.EmployeeId
+                        && item.Id != session.Id
+                        && item.CheckOutUtc == null,
+                    cancellationToken);
+                if (otherOpenExists)
+                    return Results.Conflict(new { message = "توجد جلسة حضور مفتوحة أخرى للعامل، لا يمكن إعادة فتح هذه الجلسة." });
+            }
+
+            var checkInChanged = newCheckInUtc != session.CheckInUtc;
+            var checkOutChanged = newCheckOutUtc != session.CheckOutUtc;
+
+            var scheduledStart = session.ScheduledStartLocal;
+            var isRestDay = session.Status == AttendanceStatus.RestDay;
+            if (scheduledStart is null && !isRestDay)
+            {
+                var schedule = await GetScheduleForDateAsync(db, session.EmployeeId, companyId, session.WorkDate, cancellationToken);
+                if (schedule is not null)
+                {
+                    isRestDay = schedule.IsRestDay;
+                    scheduledStart = schedule.StartTime;
+                    session.ScheduledStartLocal = schedule.StartTime;
+                    session.ScheduledEndLocal = schedule.EndTime;
+                    session.ExpectedPaidHours ??= schedule.ExpectedPaidHours;
+                }
+            }
+
+            var newStatus = await ComputeAttendanceStatusAsync(
+                db, session.EmployeeId, session.WorkDate, isRestDay, scheduledStart, newCheckInUtc.Value, timeZone, cancellationToken);
+
+            session.CheckInUtc = newCheckInUtc;
+            session.CheckOutUtc = newCheckOutUtc;
+            session.Status = newStatus;
+            session.Notes = reason;
+            if (checkInChanged)
+            {
+                session.CheckInSource = source;
+                session.CheckInRecordedByUserId = actorId;
+                db.AttendanceEvents.Add(new AttendanceEvent
+                {
+                    Id = Guid.NewGuid(),
+                    AttendanceSessionId = session.Id,
+                    AttendanceSession = session,
+                    EventType = AttendanceEventType.CheckIn,
+                    OccurredAtUtc = newCheckInUtc.Value,
+                    Source = source,
+                    RecordedByUserId = actorId,
+                    CorrectionReason = reason
+                });
+            }
+
+            if (checkOutChanged)
+            {
+                session.CheckOutSource = newCheckOutUtc.HasValue ? source : null;
+                session.CheckOutRecordedByUserId = newCheckOutUtc.HasValue ? actorId : null;
+                if (newCheckOutUtc.HasValue)
+                {
+                    db.AttendanceEvents.Add(new AttendanceEvent
+                    {
+                        Id = Guid.NewGuid(),
+                        AttendanceSessionId = session.Id,
+                        AttendanceSession = session,
+                        EventType = AttendanceEventType.CheckOut,
+                        OccurredAtUtc = newCheckOutUtc.Value,
+                        Source = source,
+                        RecordedByUserId = actorId,
+                        CorrectionReason = reason
+                    });
+                }
+            }
+
+            db.AuditLogs.Add(new AuditLog
+            {
+                Id = Guid.NewGuid(),
+                ActorUserId = actorId,
+                EntityName = "AttendanceSession",
+                EntityId = session.Id.ToString(),
+                Action = "Corrected",
+                Reason = reason,
+                BeforeJson = JsonSerializer.Serialize(beforeSnapshot),
+                AfterJson = JsonSerializer.Serialize(new
+                {
+                    session.WorkDate,
+                    session.CheckInUtc,
+                    session.CheckOutUtc,
+                    session.Status,
+                    session.Notes,
+                    source
+                })
+            });
+
+            try
+            {
+                await db.SaveChangesAsync(cancellationToken);
+                await transaction.CommitAsync(cancellationToken);
+            }
+            catch (Exception exception) when (
+                PostgresErrorHelper.HasError(exception, PostgresErrorCodes.UniqueViolation)
+                || PostgresErrorHelper.HasError(exception, "40001"))
+            {
+                await PostgresErrorHelper.SafeRollbackAsync(transaction);
+                return Results.Conflict(new { message = "تم تعديل سجل الحضور بالتزامن؛ حدّث السجل وحاول مرة أخرى." });
+            }
+
+            return Results.Ok(new AttendanceResult(
+                session.Id,
+                session.EmployeeId,
+                session.Employee.FullName,
+                session.WorkDate,
+                session.CheckInUtc,
+                session.CheckOutUtc,
+                session.Status,
+                session.CheckInSource,
+                session.CheckOutSource,
+                session.ScheduledStartLocal,
+                session.ScheduledEndLocal));
+        })
+        .RequireAuthorization(policy => policy.RequireRole(AppRoles.Manager, AppRoles.Supervisor))
+        .WithName("CorrectAttendanceSession");
+    }
+
+    private static async Task<AttendanceStatus> ComputeAttendanceStatusAsync(
+        AlFaresDbContext db,
+        Guid employeeId,
+        DateOnly workDate,
+        bool isRestDay,
+        TimeOnly? scheduledStartLocal,
+        DateTimeOffset checkInUtc,
+        TimeZoneInfo timeZone,
+        CancellationToken cancellationToken)
+    {
+        if (isRestDay)
+            return AttendanceStatus.RestDay;
+
+        if (scheduledStartLocal is null)
+            return AttendanceStatus.Present;
+
+        var salaryPolicy = await db.EmployeeSalaryRules.AsNoTracking()
+            .Where(item => item.EmployeeId == employeeId
+                && item.EffectiveFrom <= workDate
+                && (item.EffectiveTo == null || item.EffectiveTo >= workDate))
+            .OrderByDescending(item => item.EffectiveFrom)
+            .FirstOrDefaultAsync(cancellationToken);
+
+        if (salaryPolicy is null)
+            return AttendanceStatus.Present;
+
+        var scheduledStart = workDate.ToDateTime(scheduledStartLocal.Value, DateTimeKind.Unspecified);
+        if (timeZone.IsInvalidTime(scheduledStart))
+            return AttendanceStatus.Present;
+
+        var scheduledStartUtc = TimeZoneInfo.ConvertTimeToUtc(scheduledStart, timeZone);
+        var latestOnTimeUtc = scheduledStartUtc.AddMinutes(salaryPolicy.GraceMinutes);
+        return checkInUtc.UtcDateTime > latestOnTimeUtc
+            ? AttendanceStatus.Late
+            : AttendanceStatus.Present;
     }
 
     private static async Task<IResult> CheckInAsync(
@@ -319,28 +837,11 @@ public static partial class AttendanceEndpoints
         var schedule = await ResolveScheduleAsync(db, employee.Id, companyId, localDate, localNow.TimeOfDay, cancellationToken);
 
         var workDate = schedule?.WorkDate ?? localDate;
-        var salaryPolicy = await db.EmployeeSalaryRules
-            .Where(item => item.EmployeeId == employeeId
-                && item.EffectiveFrom <= workDate
-                && (item.EffectiveTo == null || item.EffectiveTo >= workDate))
-            .OrderByDescending(item => item.EffectiveFrom)
-            .FirstOrDefaultAsync(cancellationToken);
+        if (await PeriodLockService.IsEmployeeDateLockedAsync(db, companyId, employeeId, workDate, cancellationToken))
+            return Results.Conflict(new { message = "لا يمكن تسجيل حضور في تاريخ يتبع فترة رواتب معتمدة أو مدفوعة." });
 
-        var status = schedule?.IsRestDay == true
-            ? AttendanceStatus.RestDay
-            : AttendanceStatus.Present;
-
-        if (schedule is { IsRestDay: false, StartTime: not null } && salaryPolicy is not null)
-        {
-            var scheduledStart = schedule.WorkDate.ToDateTime(schedule.StartTime.Value, DateTimeKind.Unspecified);
-            if (!timeZone.IsInvalidTime(scheduledStart))
-            {
-                var scheduledStartUtc = TimeZoneInfo.ConvertTimeToUtc(scheduledStart, timeZone);
-                var latestOnTimeUtc = scheduledStartUtc.AddMinutes(salaryPolicy.GraceMinutes);
-                if (now.UtcDateTime > latestOnTimeUtc)
-                    status = AttendanceStatus.Late;
-            }
-        }
+        var status = await ComputeAttendanceStatusAsync(
+            db, employeeId, workDate, schedule?.IsRestDay == true, schedule?.StartTime, now, timeZone, cancellationToken);
 
         var session = new AttendanceSession
         {

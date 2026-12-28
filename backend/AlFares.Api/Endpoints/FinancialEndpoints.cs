@@ -3,12 +3,13 @@ using System.Security.Claims;
 using System.Text.Json;
 using AlFares.Api.Data;
 using AlFares.Api.Domain;
+using AlFares.Api.Services;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 
 namespace AlFares.Api.Endpoints;
 
-public static class FinancialEndpoints
+public static partial class FinancialEndpoints
 {
     public static IEndpointRouteBuilder MapFinancialEndpoints(this IEndpointRouteBuilder endpoints)
     {
@@ -69,7 +70,9 @@ public static class FinancialEndpoints
                     item.RecordedByUserId,
                     item.ApprovedByUserId,
                     item.CreatedAtUtc,
-                    item.ReversesTransactionId))
+                    item.ReversesTransactionId,
+                    item.AdvancePlanId,
+                    item.InstallmentNumber))
                 .ToListAsync(cancellationToken);
 
             return Results.Ok(records);
@@ -180,6 +183,9 @@ public static class FinancialEndpoints
                 .FirstOrDefaultAsync(item => item.Id == companyId, cancellationToken);
             if (company is null)
                 return Results.Forbid();
+
+            if (await PeriodLockService.IsEmployeeDateLockedAsync(db, companyId, employee.Id, localDate, cancellationToken))
+                return Results.Conflict(new { message = "لا يمكن تسجيل حركة مالية في تاريخ يتبع فترة رواتب معتمدة أو مدفوعة؛ اختر تاريخًا ضمن الفترة المفتوحة." });
 
             var transactionDateUtc = LocalDateToUtc(localDate, GetTimeZone(company.TimeZoneId));
 
@@ -294,11 +300,20 @@ public static class FinancialEndpoints
 
             var transaction = await db.FinancialTransactions
                 .Include(item => item.Employee)
+                    .ThenInclude(employee => employee.Company)
                 .FirstOrDefaultAsync(item => item.Id == transactionId && item.Employee.CompanyId == companyId, cancellationToken);
             if (transaction is null)
                 return Results.NotFound();
             if (transaction.Status != TransactionStatus.Pending)
                 return Results.Conflict(new { message = "تمت مراجعة الحركة من قبل." });
+
+            if (decision == "approved")
+            {
+                var companyTz = GetTimeZone(transaction.Employee.Company.TimeZoneId);
+                var txLocalDate = PeriodLockService.ToLocalDate(transaction.TransactionDateUtc, companyTz);
+                if (await PeriodLockService.IsEmployeeDateLockedAsync(db, companyId, transaction.EmployeeId, txLocalDate, cancellationToken))
+                    return Results.Conflict(new { message = "لا يمكن اعتماد حركة مالية تاريخها داخل فترة رواتب معتمدة أو مدفوعة." });
+            }
 
             var previousStatus = transaction.Status;
             transaction.Status = decision == "approved" ? TransactionStatus.Approved : TransactionStatus.Rejected;
@@ -350,6 +365,7 @@ public static class FinancialEndpoints
             await using var databaseTransaction = await db.Database.BeginTransactionAsync(cancellationToken);
             var original = await db.FinancialTransactions
                 .Include(item => item.Employee)
+                    .ThenInclude(employee => employee.Company)
                 .FirstOrDefaultAsync(item => item.Id == transactionId && item.Employee.CompanyId == companyId, cancellationToken);
             if (original is null)
                 return Results.NotFound();
@@ -362,6 +378,14 @@ public static class FinancialEndpoints
             if (alreadyReversed)
                 return Results.Conflict(new { message = "تم عكس هذه الحركة من قبل." });
 
+            var companyTimeZone = GetTimeZone(original.Employee.Company.TimeZoneId);
+            var reversalDateUtc = request.ReversalDate is { } suppliedReversalDate
+                ? LocalDateToUtc(suppliedReversalDate, companyTimeZone)
+                : DateTimeOffset.UtcNow;
+            var reversalLocalDate = PeriodLockService.ToLocalDate(reversalDateUtc, companyTimeZone);
+            if (await PeriodLockService.IsEmployeeDateLockedAsync(db, companyId, original.EmployeeId, reversalLocalDate, cancellationToken))
+                return Results.Conflict(new { message = "تاريخ القيد العكسي يقع داخل فترة رواتب معتمدة أو مدفوعة؛ اختر تاريخًا في الفترة المفتوحة." });
+
             var reversal = new FinancialTransaction
             {
                 Id = Guid.NewGuid(),
@@ -373,7 +397,7 @@ public static class FinancialEndpoints
                     : TransactionDirection.AddsToEmployeeBalance,
                 Amount = original.Amount,
                 Status = TransactionStatus.Approved,
-                TransactionDateUtc = DateTimeOffset.UtcNow,
+                TransactionDateUtc = reversalDateUtc,
                 Description = reason,
                 RecordedByUserId = actorId,
                 ApprovedByUserId = actorId,
@@ -419,6 +443,8 @@ public static class FinancialEndpoints
         })
         .RequireAuthorization(policy => policy.RequireRole(AppRoles.Manager))
         .WithName("ReverseFinancialTransaction");
+
+        MapAdvancePlanAndLedgerEndpoints(group);
 
         return endpoints;
     }
@@ -480,7 +506,7 @@ public sealed record CreateFinancialTransactionRequest(
     string? IdempotencyKey = null,
     TransactionDirection? Direction = null);
 public sealed record ReviewFinancialTransactionRequest(string? Decision, string? Notes);
-public sealed record ReverseFinancialTransactionRequest(string? Reason);
+public sealed record ReverseFinancialTransactionRequest(string? Reason, DateOnly? ReversalDate = null);
 public sealed record FinancialTransactionCreated(Guid Id, TransactionStatus Status, bool WasExisting);
 public sealed record FinancialSummary(decimal Additions, decimal Deductions, decimal NetMovement, int PendingCount);
 public sealed record FinancialTransactionResponse(
@@ -497,4 +523,6 @@ public sealed record FinancialTransactionResponse(
     Guid RecordedByUserId,
     Guid? ApprovedByUserId,
     DateTimeOffset CreatedAtUtc,
-    Guid? ReversesTransactionId);
+    Guid? ReversesTransactionId,
+    Guid? AdvancePlanId = null,
+    int? InstallmentNumber = null);

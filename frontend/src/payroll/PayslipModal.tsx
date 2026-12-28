@@ -35,7 +35,7 @@ export function PayslipModal({
       <article className="payslip-print-document" dir="rtl">
         <header className="payslip-print-header">
           <div className="payslip-brand">
-            <img src="/brand/logo.svg" alt="شعار شركة الفارس" />
+            <img src={`${import.meta.env.BASE_URL}brand/logo.svg`} alt="شعار شركة الفارس" />
             <div><strong>الفارس</strong><span>للتجارة واستيراد الأدوات المنزلية</span></div>
           </div>
           <div className="payslip-title">

@@ -1,6 +1,7 @@
 import { FormEvent, useState } from "react";
 import { X } from "lucide-react";
-import { ApiError, apiRequest } from "../api";
+import { ApiError, apiRequest, EmployeePayCycle, WageType } from "../api";
+import { getCairoDate } from "../dateUtils";
 
 type FormState = {
   employeeCode: string;
@@ -8,9 +9,11 @@ type FormState = {
   phoneNumber: string;
   hireDate: string;
   effectiveFrom: string;
-  wageType: "monthly" | "daily" | "hourly";
+  wageType: WageType;
+  payCycle: EmployeePayCycle;
   salaryAmount: string;
   monthlyDayDivisor: string;
+  weeklyDayDivisor: string;
   dailyHours: string;
   lateDeductionMode: "recordOnly" | "perMinute" | "perHour" | "fixedAmount";
   lateDeductionRate: string;
@@ -25,42 +28,52 @@ type FormState = {
   requiresOvertimeApproval: boolean;
 };
 
-const today = new Date().toISOString().slice(0, 10);
-
-const initialForm: FormState = {
-  employeeCode: "",
-  fullName: "",
-  phoneNumber: "",
-  hireDate: today,
-  effectiveFrom: today,
-  wageType: "monthly",
-  salaryAmount: "",
-  monthlyDayDivisor: "26",
-  dailyHours: "8",
-  lateDeductionMode: "recordOnly",
-  lateDeductionRate: "",
-  graceMinutes: "0",
-  absenceDeductionMode: "recordOnly",
-  absenceDeductionRate: "",
-  overtimeMode: "unpaid",
-  overtimeRate: "",
-  overtimeMultiplier: "1.5",
-  lunchIsPaid: false,
-  personalPermissionIsPaid: false,
-  requiresOvertimeApproval: true
-};
+function createInitialForm(): FormState {
+  const today = getCairoDate();
+  return {
+    employeeCode: "",
+    fullName: "",
+    phoneNumber: "",
+    hireDate: today,
+    effectiveFrom: today,
+    wageType: "monthly",
+    payCycle: "monthly",
+    salaryAmount: "",
+    monthlyDayDivisor: "26",
+    weeklyDayDivisor: "6",
+    dailyHours: "8",
+    lateDeductionMode: "recordOnly",
+    lateDeductionRate: "",
+    graceMinutes: "0",
+    absenceDeductionMode: "recordOnly",
+    absenceDeductionRate: "",
+    overtimeMode: "unpaid",
+    overtimeRate: "",
+    overtimeMultiplier: "1.5",
+    lunchIsPaid: false,
+    personalPermissionIsPaid: false,
+    requiresOvertimeApproval: true
+  };
+}
 
 export function CreateEmployeeModal({ token, onClose, onCreated }: {
   token: string;
   onClose: () => void;
   onCreated: () => Promise<void>;
 }) {
-  const [form, setForm] = useState<FormState>(initialForm);
+  const [form, setForm] = useState<FormState>(createInitialForm);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
   function update<K extends keyof FormState>(key: K, value: FormState[K]) {
-    setForm((current) => ({ ...current, [key]: value }));
+    setForm((current) => {
+      const next = { ...current, [key]: value };
+      if (key === "wageType") {
+        if (value === "weekly") next.payCycle = "weekly";
+        else if (value === "monthly") next.payCycle = "monthly";
+      }
+      return next;
+    });
   }
 
   function numberOrNull(value: string): number | null {
@@ -82,10 +95,13 @@ export function CreateEmployeeModal({ token, onClose, onCreated }: {
       hireDate: form.hireDate,
       effectiveFrom: form.effectiveFrom,
       wageType: form.wageType,
+      payCycle: form.payCycle,
       monthlySalary: form.wageType === "monthly" ? salary : null,
+      weeklySalary: form.wageType === "weekly" ? salary : null,
       dailyRate: form.wageType === "daily" ? salary : null,
       hourlyRate: form.wageType === "hourly" ? salary : null,
-      monthlyDayDivisor: numberOrNull(form.monthlyDayDivisor),
+      monthlyDayDivisor: form.wageType === "monthly" ? numberOrNull(form.monthlyDayDivisor) : null,
+      weeklyDayDivisor: form.wageType === "weekly" ? numberOrNull(form.weeklyDayDivisor) : null,
       dailyHours: numberOrNull(form.dailyHours),
       lateDeductionMode: form.lateDeductionMode,
       lateDeductionRate: form.lateDeductionMode === "recordOnly" ? null : numberOrNull(form.lateDeductionRate),
@@ -110,6 +126,12 @@ export function CreateEmployeeModal({ token, onClose, onCreated }: {
     }
   }
 
+  const salaryLabel =
+    form.wageType === "monthly" ? "الراتب الشهري (ج.م) *" :
+    form.wageType === "weekly" ? "الأجر الأسبوعي الثابت (ج.م) *" :
+    form.wageType === "daily" ? "قيمة اليومية (ج.م) *" :
+    "قيمة الساعة (ج.م) *";
+
   return (
     <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget && !saving) onClose(); }}>
       <section className="employee-modal" role="dialog" aria-modal="true" aria-labelledby="create-employee-title">
@@ -127,18 +149,29 @@ export function CreateEmployeeModal({ token, onClose, onCreated }: {
             <div className="form-field"><label>تاريخ التعيين *</label><input type="date" value={form.hireDate} onChange={(e) => update("hireDate", e.target.value)} required /></div>
           </div>
 
-          <div className="form-section-title">نظام الأجر</div>
+          <div className="form-section-title">نظام الأجر ودورة القبض</div>
           <div className="form-grid">
             <div className="form-field"><label>نوع الأجر *</label>
-              <select value={form.wageType} onChange={(e) => update("wageType", e.target.value as FormState["wageType"])}>
-                <option value="monthly">شهري</option><option value="daily">يومي</option><option value="hourly">بالساعة</option>
+              <select value={form.wageType} onChange={(e) => update("wageType", e.target.value as WageType)}>
+                <option value="monthly">شهري</option>
+                <option value="weekly">أسبوعي ثابت</option>
+                <option value="daily">يومي</option>
+                <option value="hourly">بالساعة</option>
               </select>
             </div>
-            <div className="form-field"><label>{form.wageType === "monthly" ? "الراتب الشهري (ج.م) *" : form.wageType === "daily" ? "قيمة اليومية (ج.م) *" : "قيمة الساعة (ج.م) *"}</label>
+            <div className="form-field"><label>دورة القبض *</label>
+              <select value={form.payCycle} onChange={(e) => update("payCycle", e.target.value as EmployeePayCycle)}>
+                <option value="weekly">قبض أسبوعي</option>
+                <option value="biWeekly">قبض نصف شهري</option>
+                <option value="monthly">قبض شهري</option>
+              </select>
+            </div>
+            <div className="form-field"><label>{salaryLabel}</label>
               <input type="number" min="0.01" step="0.01" value={form.salaryAmount} onChange={(e) => update("salaryAmount", e.target.value)} required />
             </div>
             <div className="form-field"><label>تاريخ سريان سياسة الأجر *</label><input type="date" value={form.effectiveFrom} onChange={(e) => update("effectiveFrom", e.target.value)} required /></div>
             {form.wageType === "monthly" && <div className="form-field"><label>مقسوم الراتب على كام يوم؟</label><input type="number" min="1" step="0.5" value={form.monthlyDayDivisor} onChange={(e) => update("monthlyDayDivisor", e.target.value)} /></div>}
+            {form.wageType === "weekly" && <div className="form-field"><label>أيام العمل في الأسبوع (للغياب والإضافي)</label><input type="number" min="1" max="7" step="0.5" value={form.weeklyDayDivisor} onChange={(e) => update("weeklyDayDivisor", e.target.value)} /></div>}
             <div className="form-field"><label>ساعات العمل المدفوعة يوميًا</label><input type="number" min="0.25" step="0.25" value={form.dailyHours} onChange={(e) => update("dailyHours", e.target.value)} /></div>
           </div>
 

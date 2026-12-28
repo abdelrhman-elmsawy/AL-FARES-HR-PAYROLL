@@ -101,6 +101,7 @@ try {
     let body = [];
     if (url.pathname === "/api/attendance/daily") body = { sessions: [] };
     if (url.pathname === "/api/settings/company-work-schedule") body = { days: [] };
+    if (url.pathname === "/api/audit-logs") body = { items: [], totalCount: 0, page: 1, pageSize: 50 };
     await route.fulfill({
       status: 200,
       contentType: "application/json",
@@ -168,7 +169,7 @@ try {
         "compatible",
         `Database schema is ${body.status ?? "missing"}; missing: ${JSON.stringify(body.missing ?? body.missingCount ?? [])}`,
       );
-      assert.equal(body.schema, "AlFares PostgreSQL upgrades 002-004");
+      assert.equal(body.schema, "AlFares PostgreSQL upgrades 002-005");
     }
 
     console.log(`PASS ${endpoint} — ${JSON.stringify(body)}`);

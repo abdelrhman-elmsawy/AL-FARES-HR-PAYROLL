@@ -1,6 +1,14 @@
+import { PayCycle } from "../api";
 import { formatCairoDateTime, getCairoDate } from "../dateUtils";
 
 export type PayrollStatus = "draft" | "calculated" | "reviewed" | "approved" | "partiallyPaid" | "paid" | "cancelled";
+
+export const PAY_CYCLE_LABELS: Record<PayCycle, string> = {
+  all: "كل العاملين",
+  weekly: "أسبوعي",
+  biWeekly: "نصف شهري",
+  monthly: "شهري"
+};
 
 export type PayrollLineType =
   | "baseWage" | "overtime" | "bonus" | "lateDeduction" | "absenceDeduction"
@@ -22,6 +30,7 @@ export type PayrollPeriod = {
   paidAmount: number;
   createdAtUtc: string;
   approvedAtUtc: string | null;
+  payCycle: PayCycle;
 };
 
 export type PayrollLine = {
@@ -66,6 +75,7 @@ export type PayrollPeriodDetails = {
   approvedByManagerUserId: string | null;
   approvedAtUtc: string | null;
   items: PayrollItem[];
+  payCycle: PayCycle;
 };
 
 export const STATUS_LABELS: Record<PayrollStatus, string> = {

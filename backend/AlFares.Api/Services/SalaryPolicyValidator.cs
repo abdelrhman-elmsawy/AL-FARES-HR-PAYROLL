@@ -19,12 +19,21 @@ public static class SalaryPolicyValidator
         if (rule.DailyHours is <= 0)
             errors.Add("Daily paid hours must be greater than zero when provided.");
 
+        if (rule.PayCycle is not (PayCycle.Monthly or PayCycle.Weekly or PayCycle.BiWeekly))
+            errors.Add("Employee pay cycle must be Monthly, Weekly, or BiWeekly.");
+
         switch (rule.WageType)
         {
             case WageType.Monthly:
                 RequirePositive(rule.MonthlySalary, "Monthly salary", errors);
                 if (rule.AbsenceDeductionMode == AbsenceDeductionMode.PerScheduledDay)
                     RequirePositive(rule.MonthlyDayDivisor, "Monthly day divisor", errors);
+                break;
+
+            case WageType.Weekly:
+                RequirePositive(rule.WeeklySalary, "Weekly salary", errors);
+                if (rule.AbsenceDeductionMode == AbsenceDeductionMode.PerScheduledDay)
+                    RequirePositive(rule.WeeklyDayDivisor, "Weekly day divisor", errors);
                 break;
 
             case WageType.Daily:
@@ -55,6 +64,8 @@ public static class SalaryPolicyValidator
             RequirePositive(rule.DailyHours, "Daily paid hours for overtime calculation", errors);
             if (rule.WageType == WageType.Monthly)
                 RequirePositive(rule.MonthlyDayDivisor, "Monthly day divisor for overtime calculation", errors);
+            if (rule.WageType == WageType.Weekly)
+                RequirePositive(rule.WeeklyDayDivisor, "Weekly day divisor for overtime calculation", errors);
         }
 
         switch (rule.OvertimeMode)

@@ -82,10 +82,13 @@ CREATE TABLE IF NOT EXISTS employee_salary_rules (
     "EffectiveTo" date,
     "WageType" integer NOT NULL,
     "MonthlySalary" numeric(12,2),
+    "WeeklySalary" numeric(12,2),
     "DailyRate" numeric(12,2),
     "HourlyRate" numeric(12,4),
     "MonthlyDayDivisor" numeric(6,2),
+    "WeeklyDayDivisor" numeric(5,2),
     "DailyHours" numeric(5,2),
+    "PayCycle" integer NOT NULL DEFAULT 1,
     "LateDeductionMode" integer NOT NULL DEFAULT 1,
     "LateDeductionRate" numeric(12,4),
     "GraceMinutes" integer NOT NULL DEFAULT 0,
@@ -100,6 +103,7 @@ CREATE TABLE IF NOT EXISTS employee_salary_rules (
     "CreatedAtUtc" timestamptz NOT NULL DEFAULT now(),
     CONSTRAINT "ck_salary_rule_date_range" CHECK ("EffectiveTo" IS NULL OR "EffectiveTo" >= "EffectiveFrom"),
     CONSTRAINT "ck_salary_rule_grace_minutes" CHECK ("GraceMinutes" >= 0),
+    CONSTRAINT "ck_salary_rule_pay_cycle" CHECK ("PayCycle" IN (1, 2, 3)),
     CONSTRAINT "UQ_salary_rule_employee_effective_from" UNIQUE ("EmployeeId", "EffectiveFrom")
 );
 
@@ -168,6 +172,25 @@ CREATE TABLE IF NOT EXISTS break_records (
 CREATE INDEX IF NOT EXISTS "IX_break_records_SessionId_StartedAtUtc" ON break_records ("AttendanceSessionId", "StartedAtUtc");
 CREATE UNIQUE INDEX IF NOT EXISTS "IX_break_records_OneOpenPerSession" ON break_records ("AttendanceSessionId") WHERE "Status" = 1;
 
+CREATE TABLE IF NOT EXISTS advance_plans (
+    "Id" uuid PRIMARY KEY,
+    "CompanyId" uuid NOT NULL REFERENCES companies("Id") ON DELETE RESTRICT,
+    "EmployeeId" uuid NOT NULL REFERENCES employees("Id") ON DELETE RESTRICT,
+    "TotalAmount" numeric(12,2) NOT NULL CHECK ("TotalAmount" > 0),
+    "InstallmentCount" integer NOT NULL CHECK ("InstallmentCount" BETWEEN 1 AND 52),
+    "Frequency" integer NOT NULL CHECK ("Frequency" IN (1, 2, 3)),
+    "FirstDueDate" date NOT NULL,
+    "Status" integer NOT NULL DEFAULT 1,
+    "Description" varchar(1000) NOT NULL DEFAULT '',
+    "IdempotencyKey" varchar(100),
+    "RecordedByUserId" uuid NOT NULL,
+    "ApprovedByUserId" uuid,
+    "ApprovedAtUtc" timestamptz,
+    "CreatedAtUtc" timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS "IX_advance_plans_CompanyId_EmployeeId" ON advance_plans ("CompanyId", "EmployeeId");
+CREATE UNIQUE INDEX IF NOT EXISTS "IX_advance_plans_IdempotencyKey" ON advance_plans ("IdempotencyKey") WHERE "IdempotencyKey" IS NOT NULL;
+
 CREATE TABLE IF NOT EXISTS financial_transactions (
     "Id" uuid PRIMARY KEY,
     "EmployeeId" uuid NOT NULL REFERENCES employees("Id") ON DELETE RESTRICT,
@@ -181,25 +204,30 @@ CREATE TABLE IF NOT EXISTS financial_transactions (
     "RecordedByUserId" uuid NOT NULL,
     "ApprovedByUserId" uuid,
     "CreatedAtUtc" timestamptz NOT NULL DEFAULT now(),
-    "ReversesTransactionId" uuid REFERENCES financial_transactions("Id") ON DELETE RESTRICT
+    "ReversesTransactionId" uuid REFERENCES financial_transactions("Id") ON DELETE RESTRICT,
+    "AdvancePlanId" uuid REFERENCES advance_plans("Id") ON DELETE RESTRICT,
+    "InstallmentNumber" integer
 );
 CREATE INDEX IF NOT EXISTS "IX_financial_transactions_EmployeeId_TransactionDateUtc" ON financial_transactions ("EmployeeId", "TransactionDateUtc");
 CREATE UNIQUE INDEX IF NOT EXISTS "IX_financial_transactions_IdempotencyKey" ON financial_transactions ("IdempotencyKey") WHERE "IdempotencyKey" IS NOT NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS "IX_financial_transactions_ReversesTransactionId" ON financial_transactions ("ReversesTransactionId") WHERE "ReversesTransactionId" IS NOT NULL;
+CREATE INDEX IF NOT EXISTS "IX_financial_transactions_AdvancePlanId" ON financial_transactions ("AdvancePlanId") WHERE "AdvancePlanId" IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS payroll_periods (
     "Id" uuid PRIMARY KEY,
     "CompanyId" uuid NOT NULL REFERENCES companies("Id") ON DELETE RESTRICT,
     "StartsOn" date NOT NULL,
     "EndsOn" date NOT NULL,
+    "PayCycle" integer NOT NULL DEFAULT 0,
     "Status" integer NOT NULL DEFAULT 1,
     "CreatedByUserId" uuid NOT NULL,
     "ApprovedByManagerUserId" uuid,
     "ApprovedAtUtc" timestamptz,
     "CreatedAtUtc" timestamptz NOT NULL DEFAULT now(),
     CONSTRAINT "ck_payroll_period_date_range" CHECK ("EndsOn" >= "StartsOn"),
-    CONSTRAINT "UQ_payroll_period_company_dates" UNIQUE ("CompanyId", "StartsOn", "EndsOn")
+    CONSTRAINT "ck_payroll_period_pay_cycle" CHECK ("PayCycle" BETWEEN 0 AND 3)
 );
+CREATE UNIQUE INDEX IF NOT EXISTS "IX_payroll_periods_ActiveCompanyCycleDates" ON payroll_periods ("CompanyId", "PayCycle", "StartsOn", "EndsOn") WHERE "Status" <> 7;
 
 CREATE TABLE IF NOT EXISTS payroll_items (
     "Id" uuid PRIMARY KEY,

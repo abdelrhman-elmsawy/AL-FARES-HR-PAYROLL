@@ -1,7 +1,8 @@
 import { useCallback, useState } from "react";
 import { Download, FileBarChart, RefreshCw } from "lucide-react";
-import { ApiError, apiRequest } from "./api";
-import { formatCairoTime, getCairoDate } from "./dateUtils";
+import { ApiError, apiRequest, PayCycle } from "./api";
+import { formatCairoDate, formatCairoTime, getCairoDate } from "./dateUtils";
+import { PAY_CYCLE_LABELS } from "./payroll/types";
 
 type ReportKind = "attendance" | "finance" | "payroll";
 type AttendanceRow = {
@@ -17,7 +18,7 @@ type FinanceRow = {
   transactionDateUtc: string; description: string;
 };
 type PayrollRow = {
-  id: string; startsOn: string; endsOn: string;
+  id: string; startsOn: string; endsOn: string; payCycle?: PayCycle;
   status: "draft" | "calculated" | "reviewed" | "approved" | "partiallyPaid" | "paid" | "cancelled";
   employeeCount: number; grossEarnings: number; totalDeductions: number;
   netPayable: number; paidAmount: number;
@@ -113,14 +114,14 @@ export default function ReportsPage({ token }: { token: string }) {
       downloadCsv("financial-transactions-report.csv",
         ["التاريخ", "كود العامل", "اسم العامل", "النوع", "القيمة بالجنيه", "الحالة", "البيان"],
         financeRows.map(row => [
-          row.transactionDateUtc, row.employeeCode, row.employeeName,
+          formatCairoDate(row.transactionDateUtc), row.employeeCode, row.employeeName,
           financeTypeLabel(row.type), row.amount, statusLabel(row.status), row.description
         ]));
     } else {
       downloadCsv("payroll-periods-report.csv",
-        ["من", "إلى", "الحالة", "عدد العاملين", "إجمالي الأجور", "إجمالي الخصومات", "صافي المستحق", "المدفوع", "المتبقي"],
+        ["من", "إلى", "الدورة", "الحالة", "عدد العاملين", "إجمالي الأجور", "إجمالي الخصومات", "صافي المستحق", "المدفوع", "المتبقي"],
         payrollRows.map(row => [
-          row.startsOn, row.endsOn, statusLabel(row.status), row.employeeCount,
+          row.startsOn, row.endsOn, PAY_CYCLE_LABELS[row.payCycle ?? "all"], statusLabel(row.status), row.employeeCount,
           row.grossEarnings, row.totalDeductions, row.netPayable,
           row.paidAmount, row.netPayable - row.paidAmount
         ]));
@@ -185,15 +186,15 @@ export default function ReportsPage({ token }: { token: string }) {
             {kind === "finance" && <table className="leave-table">
               <thead><tr><th>التاريخ</th><th>العامل</th><th>النوع</th><th>القيمة</th><th>الحالة</th><th>البيان</th></tr></thead>
               <tbody>{financeRows.map(row => <tr key={row.id}>
-                <td>{new Date(row.transactionDateUtc).toLocaleDateString("ar-EG")}</td>
+                <td>{formatCairoDate(row.transactionDateUtc)}</td>
                 <td><strong>{row.employeeName}</strong><small>{row.employeeCode}</small></td>
                 <td>{financeTypeLabel(row.type)}</td><td>{money(row.amount)}</td><td>{statusLabel(row.status)}</td><td>{row.description}</td>
               </tr>)}</tbody>
             </table>}
             {kind === "payroll" && <table className="leave-table">
-              <thead><tr><th>الفترة</th><th>الحالة</th><th>العاملون</th><th>إجمالي الأجور</th><th>الخصومات</th><th>صافي المستحق</th><th>المدفوع</th><th>المتبقي</th></tr></thead>
+              <thead><tr><th>الفترة</th><th>الدورة</th><th>الحالة</th><th>العاملون</th><th>إجمالي الأجور</th><th>الخصومات</th><th>صافي المستحق</th><th>المدفوع</th><th>المتبقي</th></tr></thead>
               <tbody>{payrollRows.map(row => <tr key={row.id}>
-                <td>{row.startsOn} — {row.endsOn}</td><td>{statusLabel(row.status)}</td>
+                <td>{row.startsOn} — {row.endsOn}</td><td><span className="cycle-badge">{PAY_CYCLE_LABELS[row.payCycle ?? "all"]}</span></td><td>{statusLabel(row.status)}</td>
                 <td>{row.employeeCount}</td><td>{money(row.grossEarnings)}</td><td>{money(row.totalDeductions)}</td>
                 <td>{money(row.netPayable)}</td><td>{money(row.paidAmount)}</td><td>{money(row.netPayable - row.paidAmount)}</td>
               </tr>)}</tbody>

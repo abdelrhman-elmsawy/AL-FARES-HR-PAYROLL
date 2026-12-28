@@ -98,5 +98,17 @@ public sealed class DatabaseModelTests
             index => index.Properties.Any(property => property.Name == nameof(EmployeePayment.IdempotencyKey)));
         Assert.True(paymentIdempotencyIndex.IsUnique);
         Assert.Equal("\"IdempotencyKey\" IS NOT NULL", paymentIdempotencyIndex.GetFilter());
+
+        Assert.Equal("advance_plans", model.FindEntityType(typeof(AdvancePlan))?.GetTableName());
+        var salaryRuleEntity = model.FindEntityType(typeof(EmployeeSalaryRule));
+        Assert.NotNull(salaryRuleEntity?.FindProperty(nameof(EmployeeSalaryRule.WeeklySalary)));
+        Assert.NotNull(salaryRuleEntity?.FindProperty(nameof(EmployeeSalaryRule.PayCycle)));
+
+        var payrollPeriodEntity = model.FindEntityType(typeof(PayrollPeriod));
+        Assert.NotNull(payrollPeriodEntity);
+        var activePeriodIndex = Assert.Single(
+            payrollPeriodEntity!.GetIndexes(),
+            index => index.IsUnique && index.GetDatabaseName() == "IX_payroll_periods_ActiveCompanyCycleDates");
+        Assert.Equal("\"Status\" <> 7", activePeriodIndex.GetFilter());
     }
 }

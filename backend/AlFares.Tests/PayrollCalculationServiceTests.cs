@@ -271,6 +271,87 @@ public sealed class PayrollCalculationServiceTests
         Assert.Contains(exception.Errors, error => error.Contains("incomplete", StringComparison.OrdinalIgnoreCase));
     }
 
+    [Fact]
+    public void Calculate_WeeklySalary_PaysExactWeeklyAmountOverSevenDays()
+    {
+        var employee = CreateEmployee(new DateOnly(2026, 12, 1));
+        var rule = CreateRule(employee, WageType.Weekly, weeklySalary: 1400m);
+        rule.PayCycle = PayCycle.Weekly;
+        rule.WeeklyDayDivisor = 6m;
+
+        var result = Calculate(
+            employee,
+            new DateOnly(2026, 12, 5),
+            new DateOnly(2026, 12, 11),
+            [rule]);
+
+        Assert.Equal(1400m, result.Totals.GrossEarnings);
+        Assert.Equal(0m, result.Totals.TotalDeductions);
+        Assert.Equal(1400m, result.Totals.NetPayable);
+    }
+
+    [Fact]
+    public void Calculate_WeeklySalary_DeductsAbsenceUsingWeeklyDayDivisorAndUnpaidCorrectedBreak()
+    {
+        var employee = CreateEmployee(new DateOnly(2026, 12, 1));
+        var rule = CreateRule(employee, WageType.Weekly, weeklySalary: 1200m);
+        rule.PayCycle = PayCycle.Weekly;
+        rule.WeeklyDayDivisor = 6m;
+        rule.DailyHours = 8m;
+        rule.AbsenceDeductionMode = AbsenceDeductionMode.PerScheduledDay;
+
+        var attendedSession = CreateSession(employee, new DateOnly(2026, 12, 5),
+            new DateTimeOffset(2026, 12, 5, 8, 0, 0, TimeSpan.Zero),
+            new DateTimeOffset(2026, 12, 5, 16, 0, 0, TimeSpan.Zero),
+            expectedPaidHours: 8m);
+        attendedSession.Breaks.Add(new BreakRecord
+        {
+            Id = Guid.NewGuid(),
+            AttendanceSessionId = attendedSession.Id,
+            AttendanceSession = attendedSession,
+            Type = BreakType.PersonalPermission,
+            Status = BreakStatus.Corrected,
+            StartedAtUtc = new DateTimeOffset(2026, 12, 5, 11, 0, 0, TimeSpan.Zero),
+            EndedAtUtc = new DateTimeOffset(2026, 12, 5, 12, 0, 0, TimeSpan.Zero),
+            IsPaid = false
+        });
+        attendedSession.Breaks.Add(new BreakRecord
+        {
+            Id = Guid.NewGuid(),
+            AttendanceSessionId = attendedSession.Id,
+            AttendanceSession = attendedSession,
+            Type = BreakType.Lunch,
+            Status = BreakStatus.Cancelled,
+            StartedAtUtc = new DateTimeOffset(2026, 12, 5, 13, 0, 0, TimeSpan.Zero),
+            EndedAtUtc = null,
+            IsPaid = false
+        });
+
+        var schedules = new Dictionary<DateOnly, PayrollScheduleDay>
+        {
+            [new DateOnly(2026, 12, 5)] = new(true, 8m),
+            [new DateOnly(2026, 12, 6)] = new(true, 8m),
+            [new DateOnly(2026, 12, 7)] = new(false, null),
+            [new DateOnly(2026, 12, 8)] = new(false, null),
+            [new DateOnly(2026, 12, 9)] = new(false, null),
+            [new DateOnly(2026, 12, 10)] = new(false, null),
+            [new DateOnly(2026, 12, 11)] = new(false, null)
+        };
+
+        var result = Calculate(
+            employee,
+            new DateOnly(2026, 12, 5),
+            new DateOnly(2026, 12, 11),
+            [rule],
+            schedules,
+            [attendedSession]);
+
+        // Gross = 1200. Absence on Dec 6 = 1200 / 6 = 200. Unpaid 1h break = 200 / 8 = 25.
+        Assert.Equal(1200m, result.Totals.GrossEarnings);
+        Assert.Equal(225m, result.Totals.TotalDeductions);
+        Assert.Equal(975m, result.Totals.NetPayable);
+    }
+
     private static Employee CreateEmployee(DateOnly hireDate)
     {
         var company = new Company
@@ -297,7 +378,8 @@ public sealed class PayrollCalculationServiceTests
         WageType wageType,
         decimal? monthlySalary = null,
         decimal? dailyRate = null,
-        decimal? hourlyRate = null) =>
+        decimal? hourlyRate = null,
+        decimal? weeklySalary = null) =>
         new()
         {
             Id = Guid.NewGuid(),
@@ -306,6 +388,7 @@ public sealed class PayrollCalculationServiceTests
             EffectiveFrom = new DateOnly(2026, 1, 1),
             WageType = wageType,
             MonthlySalary = monthlySalary,
+            WeeklySalary = weeklySalary,
             DailyRate = dailyRate,
             HourlyRate = hourlyRate,
             LateDeductionMode = LateDeductionMode.RecordOnly,

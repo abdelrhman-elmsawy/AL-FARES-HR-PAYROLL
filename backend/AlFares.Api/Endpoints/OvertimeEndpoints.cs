@@ -214,6 +214,8 @@ public static class OvertimeEndpoints
     {
         WageType.Hourly => rule.HourlyRate,
         WageType.Daily when rule.DailyRate is > 0 && rule.DailyHours is > 0 => rule.DailyRate.Value / rule.DailyHours.Value,
+        WageType.Weekly when rule.WeeklySalary is > 0 && rule.WeeklyDayDivisor is > 0 && rule.DailyHours is > 0 =>
+            rule.WeeklySalary.Value / rule.WeeklyDayDivisor.Value / rule.DailyHours.Value,
         WageType.Monthly when rule.MonthlySalary is > 0 && rule.MonthlyDayDivisor is > 0 && rule.DailyHours is > 0 =>
             rule.MonthlySalary.Value / rule.MonthlyDayDivisor.Value / rule.DailyHours.Value,
         _ => null

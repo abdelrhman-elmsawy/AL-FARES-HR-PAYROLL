@@ -42,6 +42,35 @@ public sealed class SalaryPolicyValidatorTests
         Assert.Contains(errors, error => error.Contains("Grace minutes", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public void Validate_WeeklyPolicy_RequiresWeeklySalaryAndDivisorWhenAbsenceOrOvertimeNeedsIt()
+    {
+        var policy = CreatePolicy();
+        policy.WageType = WageType.Weekly;
+        policy.MonthlySalary = null;
+        policy.WeeklySalary = 1500m;
+        policy.WeeklyDayDivisor = 6m;
+        policy.PayCycle = PayCycle.Weekly;
+        policy.AbsenceDeductionMode = AbsenceDeductionMode.PerScheduledDay;
+
+        Assert.Empty(SalaryPolicyValidator.Validate(policy));
+
+        policy.WeeklyDayDivisor = null;
+        var errors = SalaryPolicyValidator.Validate(policy);
+        Assert.Contains(errors, error => error.Contains("Weekly day divisor", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Validate_RejectsPayCycleAllOnEmployeeSalaryRule()
+    {
+        var policy = CreatePolicy();
+        policy.PayCycle = PayCycle.All;
+
+        var errors = SalaryPolicyValidator.Validate(policy);
+
+        Assert.Contains(errors, error => error.Contains("pay cycle", StringComparison.OrdinalIgnoreCase));
+    }
+
     private static EmployeeSalaryRule CreatePolicy()
     {
         var companyId = Guid.NewGuid();

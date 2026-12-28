@@ -207,6 +207,10 @@ jobs:
         if: ${{ inputs.operation == 'apply' }}
         run: psql -X -v ON_ERROR_STOP=1 -f backend/database/004_payroll_payment_idempotency.sql
 
+      - name: Apply migration 005 — weekly payroll, pay cycles, and advance plans
+        if: ${{ inputs.operation == 'apply' }}
+        run: psql -X -v ON_ERROR_STOP=1 -f backend/database/005_weekly_payroll_and_advance_plans.sql
+
       - name: Verify migrated schema
         if: ${{ inputs.operation == 'apply' }}
         shell: bash
@@ -256,14 +260,51 @@ jobs:
               ) THEN
                   RAISE EXCEPTION 'Verification failed: payroll idempotency unique index is missing.';
               END IF;
+
+              IF NOT EXISTS (
+                  SELECT 1 FROM information_schema.columns
+                  WHERE table_schema = 'public'
+                    AND table_name = 'employee_salary_rules'
+                    AND column_name = 'WeeklySalary'
+              ) OR NOT EXISTS (
+                  SELECT 1 FROM information_schema.columns
+                  WHERE table_schema = 'public'
+                    AND table_name = 'employee_salary_rules'
+                    AND column_name = 'PayCycle'
+              ) THEN
+                  RAISE EXCEPTION 'Verification failed: employee_salary_rules weekly/pay-cycle columns are missing.';
+              END IF;
+
+              IF NOT EXISTS (
+                  SELECT 1 FROM information_schema.columns
+                  WHERE table_schema = 'public'
+                    AND table_name = 'payroll_periods'
+                    AND column_name = 'PayCycle'
+              ) OR NOT EXISTS (
+                  SELECT 1 FROM pg_indexes
+                  WHERE schemaname = 'public'
+                    AND indexname = 'IX_payroll_periods_ActiveCompanyCycleDates'
+              ) THEN
+                  RAISE EXCEPTION 'Verification failed: payroll_periods PayCycle or active unique index is missing.';
+              END IF;
+
+              IF to_regclass('public.advance_plans') IS NULL
+                 OR NOT EXISTS (
+                  SELECT 1 FROM information_schema.columns
+                  WHERE table_schema = 'public'
+                    AND table_name = 'financial_transactions'
+                    AND column_name = 'AdvancePlanId'
+              ) THEN
+                  RAISE EXCEPTION 'Verification failed: advance_plans table or financial_transactions.AdvancePlanId is missing.';
+              END IF;
           END
           $verify$;
           SQL
           echo "All migration schema checks passed."
           {
             echo "### PostgreSQL migration"
-            echo "- Migrations 002, 003, and 004 completed."
-            echo "- All expected indexes and the nullable idempotency column were verified."
+            echo "- Migrations 002, 003, 004, and 005 completed."
+            echo "- All expected indexes, weekly payroll columns, and advance_plans schema were verified."
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Publish migration handoff instructions

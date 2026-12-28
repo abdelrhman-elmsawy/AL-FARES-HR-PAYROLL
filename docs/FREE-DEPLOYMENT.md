@@ -62,6 +62,7 @@ The baseline initializer does **not** apply later migrations. For an existing da
 1. `backend/database/002_financial_reversal_uniqueness.sql` — adds a unique guard so one financial transaction can be reversed only once. It stops without changing data if duplicate reversals already exist.
 2. `backend/database/003_attendance_overtime_active_uniqueness.sql` — adds guards for one open break and one pending/approved overtime request per attendance session. It stops if legacy duplicates already exist.
 3. `backend/database/004_payroll_payment_idempotency.sql` — adds the nullable payment retry key and its unique partial index; existing payment rows are preserved.
+4. `backend/database/005_weekly_payroll_and_advance_plans.sql` — adds weekly salary/pay-cycle columns on `employee_salary_rules`, `PayCycle` + active partial unique index on `payroll_periods`, and the `advance_plans` installment table + link columns on `financial_transactions`. Existing records are preserved with safe defaults (`PayCycle = Monthly` for existing salary rules, `PayCycle = All` for existing periods).
 
 These scripts do not delete or rewrite employee, attendance, finance, or payroll records. **Do not run `001_initial_schema.sql` over an existing database.**
 
@@ -70,7 +71,7 @@ These scripts do not delete or rewrite employee, attendance, finance, or payroll
 The repository now includes **Actions → Production PostgreSQL Migrations**, a manual-only workflow on `main`. It has two modes:
 
 - `preflight`: connects to the selected database, checks the exact database name, required tables/columns, and duplicate groups. It is read-only.
-- `apply`: repeats the preflight, then runs migrations 002, 003, and 004 in order and verifies the expected indexes and `employee_payments.IdempotencyKey`. It requires an explicit backup confirmation.
+- `apply`: repeats the preflight, then runs migrations 002, 003, 004, and 005 in order and verifies all expected indexes, weekly payroll columns, and `advance_plans` schema. It requires an explicit backup confirmation.
 
 To configure it:
 

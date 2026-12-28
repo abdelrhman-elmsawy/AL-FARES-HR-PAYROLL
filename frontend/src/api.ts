@@ -5,6 +5,10 @@ export type LoginResponse = {
   user: { id: string; username: string; companyId?: string; employeeId?: string | null; roles: string[] };
 };
 
+export type WageType = "monthly" | "weekly" | "daily" | "hourly";
+export type PayCycle = "all" | "monthly" | "weekly" | "biWeekly";
+export type EmployeePayCycle = "monthly" | "weekly" | "biWeekly";
+
 export type Employee = {
   id: string;
   employeeCode: string;
@@ -14,6 +18,44 @@ export type Employee = {
   status: "active" | "suspended" | "terminated";
   hasLoginAccount: boolean;
   loginAccountActive: boolean | null;
+  currentWageType?: WageType | null;
+  currentPayCycle?: EmployeePayCycle | null;
+};
+
+export type SalaryRuleDetails = {
+  id: string;
+  effectiveFrom: string;
+  effectiveTo: string | null;
+  wageType: WageType;
+  monthlySalary: number | null;
+  weeklySalary: number | null;
+  dailyRate: number | null;
+  hourlyRate: number | null;
+  monthlyDayDivisor: number | null;
+  weeklyDayDivisor: number | null;
+  dailyHours: number | null;
+  payCycle: EmployeePayCycle;
+  lateDeductionMode: "recordOnly" | "perMinute" | "perHour" | "fixedAmount";
+  lateDeductionRate: number | null;
+  graceMinutes: number;
+  absenceDeductionMode: "recordOnly" | "perScheduledDay" | "fixedAmount";
+  absenceDeductionRate: number | null;
+  overtimeMode: "unpaid" | "standardHourly" | "multiplier" | "fixedAmount";
+  overtimeRate: number | null;
+  overtimeMultiplier: number | null;
+  lunchIsPaid: boolean;
+  personalPermissionIsPaid: boolean;
+  requiresOvertimeApproval: boolean;
+};
+
+export type EmployeeDetails = {
+  id: string;
+  employeeCode: string;
+  fullName: string;
+  phoneNumber: string | null;
+  hireDate: string;
+  status: "active" | "suspended" | "terminated";
+  salaryRules: SalaryRuleDetails[];
 };
 
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL ?? "").replace(/\/+$/, "");

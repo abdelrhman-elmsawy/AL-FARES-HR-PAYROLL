@@ -13,6 +13,16 @@ export type DailyAttendanceItem = {
   scheduledEndLocal: string | null;
   openBreakCount: number;
   completedBreakCount: number;
+  notes?: string | null;
+};
+
+export type AttendanceEventHistoryItem = {
+  id: string;
+  eventType: "checkIn" | "checkOut";
+  occurredAtUtc: string;
+  source: "employeeAccount" | "sharedDevicePin" | "supervisor" | "administrator";
+  recordedByUserId: string | null;
+  correctionReason: string | null;
 };
 
 export type DailyAttendanceResponse = {

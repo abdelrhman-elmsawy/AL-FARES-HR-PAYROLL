@@ -93,6 +93,10 @@ public static class PayrollCalculationService
                                 / DateTime.DaysInMonth(date.Year, date.Month);
                             break;
 
+                        case WageType.Weekly:
+                            baseWage += rule.WeeklySalary!.Value / 7m;
+                            break;
+
                         case WageType.Daily:
                             if (hasAttendance)
                             {
@@ -146,7 +150,7 @@ public static class PayrollCalculationService
                             break;
                     }
 
-                    if (rule.WageType is WageType.Monthly or WageType.Daily)
+                    if (rule.WageType is WageType.Monthly or WageType.Weekly or WageType.Daily)
                     {
                         foreach (var session in completedSessions)
                         {
@@ -284,10 +288,13 @@ public static class PayrollCalculationService
                 item.EffectiveFrom,
                 item.EffectiveTo,
                 item.WageType,
+                item.PayCycle,
                 item.MonthlySalary,
+                item.WeeklySalary,
                 item.DailyRate,
                 item.HourlyRate,
                 item.MonthlyDayDivisor,
+                item.WeeklyDayDivisor,
                 item.DailyHours,
                 item.LateDeductionMode,
                 item.LateDeductionRate,
@@ -360,6 +367,9 @@ public static class PayrollCalculationService
         WageType.Monthly when rule.MonthlySalary is > 0
             && rule.MonthlyDayDivisor is > 0 && rule.DailyHours is > 0 =>
             rule.MonthlySalary.Value / rule.MonthlyDayDivisor.Value / rule.DailyHours.Value,
+        WageType.Weekly when rule.WeeklySalary is > 0
+            && rule.WeeklyDayDivisor is > 0 && rule.DailyHours is > 0 =>
+            rule.WeeklySalary.Value / rule.WeeklyDayDivisor.Value / rule.DailyHours.Value,
         WageType.Daily when rule.DailyRate is > 0 && rule.DailyHours is > 0 =>
             rule.DailyRate.Value / rule.DailyHours.Value,
         _ => null
@@ -369,6 +379,8 @@ public static class PayrollCalculationService
     {
         WageType.Monthly when rule.MonthlySalary is > 0 && rule.MonthlyDayDivisor is > 0 =>
             rule.MonthlySalary.Value / rule.MonthlyDayDivisor.Value,
+        WageType.Weekly when rule.WeeklySalary is > 0 && rule.WeeklyDayDivisor is > 0 =>
+            rule.WeeklySalary.Value / rule.WeeklyDayDivisor.Value,
         WageType.Daily when rule.DailyRate is > 0 => rule.DailyRate.Value,
         WageType.Hourly when rule.HourlyRate is > 0 && rule.DailyHours is > 0 =>
             rule.HourlyRate.Value * rule.DailyHours.Value,

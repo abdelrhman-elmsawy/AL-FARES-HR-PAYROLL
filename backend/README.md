@@ -3,7 +3,7 @@
 ASP.NET Core Web API targeting .NET 10 with Entity Framework Core, ASP.NET Identity, JWT authentication, and PostgreSQL.
 
 ## Implemented
-- `GET /health`, `GET /health/database`, and `GET /health/schema`. The schema endpoint verifies the required versioned PostgreSQL indexes and payroll idempotency column for migrations 002–004.
+- `GET /health`, `GET /health/database`, and `GET /health/schema`. The schema endpoint verifies the required versioned PostgreSQL indexes, payroll idempotency column, weekly payroll/pay-cycle schema, and `advance_plans` table for migrations 002–005.
 - ASP.NET Identity users and roles: Manager, Accountant, Supervisor, Employee.
 - JWT login, current-user lookup, password changes, temporary account lockout, and IP-based login rate limiting.
 - One-time bootstrap of the first manager when `Bootstrap:ManagerUsername` and `Bootstrap:ManagerPassword` are provided and no users exist.
@@ -58,14 +58,16 @@ dotnet run --project .\AlFares.Api\AlFares.Api.csproj
 - `/api/settings/*`: work shifts and company schedules.
 - `/api/leaves/*`: leave types, requests, and manager review.
 - `/api/overtime/*`: overtime requests and manager review.
-- `/api/finance/*`: financial transactions, summaries, review, and reversal.
-- `/api/payroll/*`: periods, calculation, approval, payment allocation, and employee payslips.
-- `GET /health` and `GET /health/database`.
+- `/api/finance/*`: financial transactions, summaries, review, reversal, advance installment plans, and per-employee financial ledger.
+- `/api/payroll/*`: periods (weekly, bi-weekly, monthly, or all), calculation, recalculation, cancellation, approval, single & bulk payment allocation, and employee payslips.
+- `/api/audit-logs`: manager-only paginated company audit log viewer.
+- `/api/staff/users`: manager-only Accountant/Supervisor/Manager account management.
+- `GET /health`, `GET /health/database`, and `GET /health/schema`.
 
 ## Database schema
 
-The repository uses `backend/database/001_initial_schema.sql` as the fresh-database baseline and `backend/database/002_*.sql` through `004_*.sql` as additive versioned upgrade scripts. The API project copies all SQL scripts into the published output under `database/`.
+The repository uses `backend/database/001_initial_schema.sql` as the fresh-database baseline and `backend/database/002_*.sql` through `005_*.sql` as additive versioned upgrade scripts. The API project copies all SQL scripts into the published output under `database/`.
 
-For the MonsterASP first deployment, set `Database__ApplyBaselineSchema=true` in the website's environment variables. At startup, the API checks the 27 known baseline tables and applies the SQL only when the public schema is completely empty. If all 27 baseline tables already exist, it skips initialization. If any other/partial schema is present, startup fails safely rather than attempting to modify it.
+For the MonsterASP first deployment, set `Database__ApplyBaselineSchema=true` in the website's environment variables. At startup, the API checks the 28 known baseline tables (or legacy 27 pre-005 tables) and applies the SQL only when the public schema is completely empty. If the baseline tables already exist, it skips initialization. If any other/partial schema is present, startup fails safely rather than attempting to modify it.
 
-This is a one-time baseline initializer, not an automatic versioned migration runner. Apply the versioned SQL upgrade scripts manually and in numeric order before deploying code that depends on their schema changes. The current upgrade scripts add financial reversal uniqueness, active attendance/overtime uniqueness, and payroll payment idempotency. They include preflight checks or nullable additive changes and do not delete production rows. Do not delete a PostgreSQL database or apply a fresh schema over one containing data.
+This is a one-time baseline initializer, not an automatic versioned migration runner. Apply the versioned SQL upgrade scripts manually (or via GitHub Actions `Production PostgreSQL Migrations`) and in numeric order before deploying code that depends on their schema changes. The current upgrade scripts add financial reversal uniqueness (002), active attendance/overtime uniqueness (003), payroll payment idempotency (004), and weekly payroll/pay cycles + advance installment plans (005). They include preflight checks or nullable/defaulted additive changes and do not delete production rows. Do not delete a PostgreSQL database or apply a fresh schema over one containing data.
